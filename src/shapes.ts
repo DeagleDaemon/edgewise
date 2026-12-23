@@ -18,7 +18,8 @@ export function shapePath(type: ShapeType, w: number, h: number): string {
     case 'cylinder': {
       const e = Math.min(h / 4, 20);
       return `M0 ${e}A${w / 2} ${e} 0 0 1 ${w} ${e}V${h - e}A${w / 2} ${e} 0 0 1 0 ${h - e}Z` +
-        `M0 ${e}A${w / 2} ${e} 0 0 0 ${w} ${e}`;
+        // Wound the same way as the body (right to left, sweep 1): the opposite way cancels the fill and leaves the lid a hole.
+        `M${w} ${e}A${w / 2} ${e} 0 0 1 0 ${e}`;
     }
   }
 }

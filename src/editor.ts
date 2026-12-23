@@ -11,7 +11,7 @@ const HANDLES: Record<Handle, [number, number, string]> = {
   nw: [0, 0, 'nwse-resize'], n: [.5, 0, 'ns-resize'], ne: [1, 0, 'nesw-resize'], e: [1, .5, 'ew-resize'],
   se: [1, 1, 'nwse-resize'], s: [.5, 1, 'ns-resize'], sw: [0, 1, 'nesw-resize'], w: [0, .5, 'ew-resize'],
 };
-const BLUE = '#00758f'; // accent-strong: selection, focus
+const BLUE = 'var(--accent-strong)'; // selection, focus: follows the theme (editor chrome only, never exported)
 const DASHES: [string, string][] = [['', 'Solid'], ['8 6', 'Dashed'], ['2 5', 'Dotted']];
 
 type Pt = { x: number; y: number };
