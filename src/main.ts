@@ -1,11 +1,18 @@
 import './tokens.css';
 import { createEditor } from './editor';
+import { initTheme } from './theme';
 import { newDoc } from './types';
+
+const palette = document.querySelector<HTMLElement>('#palette')!;
+const theme = document.createElement('button');
+theme.id = 'theme';
+initTheme(theme);
 
 createEditor(
   document.querySelector<SVGSVGElement>('#canvas')!,
-  document.querySelector<HTMLElement>('#palette')!,
+  palette,
   document.querySelector<HTMLElement>('#props')!,
   document.querySelector<HTMLInputElement>('#snap')!,
   newDoc(),
 );
+palette.append(theme); // after the shapes, pinned to the bottom of the sidebar
