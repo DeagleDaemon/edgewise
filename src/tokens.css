@@ -6,8 +6,9 @@
   --violet: #5b4bdb; --violet-tint: #e8e5ff; --green: #218a4f; --green-tint: #dcf3e4;
   --amber: #b7791f; --amber-tint: #fbebcb; --coral: #e8431f; --coral-tint: #fde3db;
   --focus: var(--accent-strong);
+  color-scheme: light;
 
-  --font-display: "Bricolage Grotesque", system-ui, sans-serif;
+  --font-display: "Instrument Sans", system-ui, sans-serif;
   --font-sans: "Instrument Sans", system-ui, sans-serif;
   --font-mono: "Monaspace Neon", ui-monospace, monospace;
 
@@ -19,6 +20,7 @@
   --shadow-frame: 0 8px 32px rgba(20,33,61,0.10), 0 1px 2px rgba(20,33,61,0.06);
 }
 [data-theme="dark"] {
+  color-scheme: dark;
   --paper: #0f1420; --surface: #171e2d; --ink: #edebe4; --muted: #9aa3b5; --hairline: #2a3347;
   --line: #8a93a8; --grid: #2b344a;
   --accent: #22d3ee; --on-accent: #0f1420; --accent-strong: #22d3ee; --accent-tint: #0b3a44;

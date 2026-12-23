@@ -12,7 +12,7 @@ export function buildClip(doc: Doc, ids: Set<string>): string | null {
   return JSON.stringify({ edgewise: 1, shapes, connectors });
 }
 
-/** Null for anything that isn't a valid EdgeWise clip, so ordinary pasted text is left alone. */
+/** Null for anything that isn't a valid Edgewise clip, so ordinary pasted text is left alone. */
 export function parseClip(text: string): Clip | null {
   let v: unknown;
   try { v = JSON.parse(text); } catch { return null; }

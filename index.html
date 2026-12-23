@@ -3,39 +3,97 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>EdgeWise</title>
+  <title>Edgewise</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20viewBox%3D%220%200%2064%2064%22%20width%3D%2264%22%20height%3D%2264%22%3E%3Crect%20x%3D%226%22%20y%3D%228%22%20width%3D%2222%22%20height%3D%2218%22%20rx%3D%225%22%20fill%3D%22%2314213D%22/%3E%3Cpath%20d%3D%22M28%2017H50V30%22%20fill%3D%22none%22%20stroke%3D%22%2314213D%22%20stroke-width%3D%224%22%20stroke-linejoin%3D%22round%22/%3E%3Cpolygon%20points%3D%2243%2C28%2057%2C28%2050%2C38%22%20fill%3D%22%2314213D%22/%3E%3Ccircle%20cx%3D%2250%22%20cy%3D%2248%22%20r%3D%2210%22%20fill%3D%22%2300B8D9%22/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700&family=Instrument+Sans:wght@400;500;600&display=swap" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/monaspace-neon/500.css" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/monaspace-neon@5.3.0/400.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/monaspace-neon@5.3.0/500.css" />
   <style>
     * { box-sizing: border-box; }
     body { margin: 0; height: 100vh; display: grid; grid-template-columns: 160px 1fr 224px; grid-template-rows: 48px 1fr;
       font: 400 14px/20px var(--font-sans); color: var(--ink); background: var(--paper); }
     header, #palette, #props { background: var(--surface); }
     header { grid-column: 1 / 4; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3); border-bottom: var(--stroke-hairline) solid var(--hairline); }
-    header h1 { font: 700 18px/24px var(--font-display); letter-spacing: -0.01em; margin: 0 var(--space-3) 0 0; }
-    #palette { padding: var(--space-2); border-right: var(--stroke-hairline) solid var(--hairline); display: flex; flex-direction: column; gap: 6px; overflow: auto; }
-    #props { padding: var(--space-3); border-left: var(--stroke-hairline) solid var(--hairline); display: flex; flex-direction: column; gap: var(--space-2); overflow: auto; }
-    #props h2 { font: 500 11px/16px var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; margin: 0; color: var(--muted); }
-    .row { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); }
-    .row input[type=number] { width: 64px; }
-    button, input, select { font: inherit; color: var(--ink); background: var(--surface); border: var(--stroke-hairline) solid var(--hairline); border-radius: var(--radius-md); padding: 4px var(--space-2); }
-    button { text-align: left; padding: 6px var(--space-3); touch-action: none; transition: background 120ms ease-out; }
-    #status { margin-left: auto; padding: 2px var(--space-2); border-radius: var(--radius-sm); }
-    #status.error { background: var(--coral-tint); }
-    button:disabled { opacity: .4; }
-    button:not(:disabled):hover { background: var(--accent-tint); }
+    header .mark { flex: none; }
+    header h1 { font: 700 18px/24px var(--font-display); letter-spacing: -0.02em; margin: 0 var(--space-3) 0 0; }
+    #palette { padding: var(--space-2); border-right: var(--stroke-hairline) solid var(--hairline); display: flex; flex-direction: column; gap: var(--space-1); overflow: auto; }
+    #props { padding: var(--space-3) var(--space-4); border-left: var(--stroke-hairline) solid var(--hairline); display: flex; flex-direction: column; overflow: auto; }
+
+    /* Buttons: 40px, label 14/600, one primary per view (design system Button). */
+    button { font: 600 14px/20px var(--font-sans); min-height: 40px; padding: var(--space-2) var(--space-4); border-radius: var(--radius-md);
+      border: var(--stroke-hairline) solid var(--ink); background: var(--surface); color: var(--ink); cursor: pointer; touch-action: none; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+    button.ghost { background: transparent; border-color: transparent; }
+    button:not(:disabled):hover { background: var(--hairline); }
+    button.primary:not(:disabled):hover { background: var(--accent); filter: brightness(.94); }
+    button.icon { padding: 0; width: 40px; display: inline-grid; place-items: center; }
+    button.icon.wide { width: auto; padding: 0 var(--space-3); display: inline-flex; align-items: center; gap: var(--space-2); }
+    .ic { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+    .menu { position: relative; }
+    #export-menu { position: absolute; top: calc(100% + var(--space-1)); left: 0; z-index: 10; min-width: 96px; padding: var(--space-1); display: flex; flex-direction: column; gap: 2px;
+      background: var(--surface); border: var(--stroke-hairline) solid var(--hairline); border-radius: var(--radius-md); box-shadow: var(--shadow-frame); }
+    #export-menu[hidden] { display: none; }
+    #export-menu button { min-height: 36px; padding: 0 var(--space-3); font-weight: 500; text-align: left; border-color: transparent; }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    /* Palette items and panel actions are quieter tools, not page actions. */
+    #palette button, #props button { min-height: 36px; padding: 0 var(--space-3); font-weight: 500; text-align: left; border-color: var(--hairline); }
+    #palette button { display: flex; align-items: center; gap: var(--space-2); }
+    #palette button .ic { flex: none; color: var(--muted); }
+    #palette button:hover .ic { color: var(--ink); }
+    #palette #theme { margin-top: auto; width: 36px; padding: 0; display: grid; place-items: center; }
+    @media (prefers-reduced-motion: no-preference) { button { transition: background 120ms ease-out, filter 120ms ease-out; } }
     :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-    @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+
+    input, select { font: 500 12px/16px var(--font-sans); color: var(--ink); background: var(--surface); border: var(--stroke-hairline) solid var(--hairline); border-radius: var(--radius-md); padding: var(--space-1) var(--space-2); min-height: 32px; }
+    header select { font-size: 14px; line-height: 20px; min-height: 40px; }
+    input[type=checkbox] { min-height: 0; accent-color: var(--accent-strong); }
+    header label { display: flex; align-items: center; gap: var(--space-2); }
+
+    /* Inspector: eyebrow sections, hairline rows, muted keys (design system Inspector). */
+    #props h1 { font: 600 14px/20px var(--font-sans); margin: 0; }
+    #props h2 { font: 500 11px/16px var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: var(--space-4) 0 var(--space-1); }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) 0; border-bottom: var(--stroke-hairline) solid var(--hairline); font: 400 12px/16px var(--font-sans); }
+    .row .k { color: var(--muted); }
+    .row input[type=number] { width: 64px; }
+    /* Color picker: a chip that opens a palette of named swatches and a hex field (design system Button / Inspector). */
+    #props button.swatch-trigger { min-height: 0; width: 40px; height: 28px; padding: 3px; display: grid; place-items: stretch; border-color: var(--hairline); }
+    .chip { border-radius: 4px; border: var(--stroke-hairline) solid var(--hairline); }
+    .chip.none, .sw.none { background: linear-gradient(to top right, transparent calc(50% - 1px), var(--coral) calc(50% - 1px), var(--coral) calc(50% + 1px), transparent calc(50% + 1px)), var(--surface); }
+    .swatch-pop { position: fixed; z-index: 20; padding: var(--space-2); display: flex; flex-direction: column; gap: var(--space-2);
+      background: var(--surface); border: var(--stroke-hairline) solid var(--hairline); border-radius: var(--radius-md); box-shadow: var(--shadow-frame); }
+    .swatch-pop .grid { display: grid; grid-template-columns: repeat(4, 32px); gap: var(--space-2); }
+    .swatch-pop button.sw { min-height: 0; width: 32px; height: 32px; padding: 0; border: var(--stroke-hairline) solid var(--hairline); border-radius: 6px; }
+    .swatch-pop button.sw[aria-pressed="true"] { outline: 2px solid var(--accent-strong); outline-offset: 1px; }
+    .swatch-pop input { width: 100%; box-sizing: border-box; min-height: 32px; }
+    .swatch-pop input[aria-invalid="true"] { border-color: var(--coral); }
+    .inline { display: flex; align-items: center; gap: var(--space-2); }
+    .actions { display: flex; gap: var(--space-2); margin-top: var(--space-4); }
+    #status { margin-left: auto; padding: 2px var(--space-2); border-radius: var(--radius-sm); font: 500 12px/16px var(--font-sans); }
+    #status.error { background: var(--coral-tint); }
+
     #canvas { touch-action: none; user-select: none; width: 100%; height: 100%; background: var(--paper); display: block; }
+    #empty { position: fixed; left: 160px; right: 224px; top: 48px; bottom: 0; display: grid; place-items: center; pointer-events: none; color: var(--muted); }
+    #empty[hidden] { display: none; }
   </style>
 </head>
 <body>
-  <header><h1>EdgeWise</h1><button id="undo" title="Undo (Ctrl/Cmd+Z)">Undo</button><button id="redo" title="Redo (Shift+Ctrl/Cmd+Z)">Redo</button><button id="open" title="Open a saved diagram (Ctrl/Cmd+O)">Open</button><button id="save" title="Save as JSON (Ctrl/Cmd+S)">Save</button><select id="bg" title="Export background" aria-label="Export background"><option value="#ffffff">White</option><option value="">Transparent</option><option value="#fcfbf9">Paper</option></select><button id="export-svg">Export SVG</button><button id="export-png">Export PNG</button><input type="file" id="file" accept=".json,application/json" hidden /><label><input type="checkbox" id="snap" checked /> Snap to grid</label><span id="status" role="status"></span></header>
+  <header>
+    <svg class="mark" viewBox="0 0 64 64" width="24" height="24" aria-hidden="true"><rect x="6" y="8" width="22" height="18" rx="5" fill="currentColor"/><path d="M28 17H50V30" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/><polygon points="43,28 57,28 50,38" fill="currentColor"/><circle cx="50" cy="48" r="10" style="fill:var(--accent)"/></svg>
+    <h1>Edgewise</h1>
+    <button id="undo" class="ghost icon" title="Undo (Ctrl/Cmd+Z)" aria-label="Undo"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4L3 7l3 3M3 7h6.5a3.5 3.5 0 010 7H7"/></svg></button><button id="redo" class="ghost icon" title="Redo (Shift+Ctrl/Cmd+Z)" aria-label="Redo"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 4l3 3-3 3M13 7H6.5a3.5 3.5 0 000 7H9"/></svg></button>
+    <button id="open" class="icon" title="Open a saved diagram (Ctrl/Cmd+O)" aria-label="Open"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 013.5 3H6l1.5 1.5h5A1.5 1.5 0 0114 6v5.5a1.5 1.5 0 01-1.5 1.5h-9A1.5 1.5 0 012 11.5z"/></svg></button><button id="save" class="primary icon" title="Save as JSON (Ctrl/Cmd+S)" aria-label="Save"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5h7l2 2v8a1 1 0 01-1 1h-8a1 1 0 01-1-1v-9a1 1 0 011-1zM5 2.5v3.5h5V2.5M5 13.5V9.5h6v4"/></svg></button>
+    <select id="bg" title="Export background" aria-label="Export background"><option value="#ffffff">White</option><option value="">Transparent</option><option value="#fcfbf9">Paper</option></select>
+    <div class="menu"><button id="export" class="icon wide" title="Export" aria-haspopup="menu" aria-expanded="false" aria-controls="export-menu"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 10V2.5M5 5l3-2.5L11 5M3 9v3.5a1 1 0 001 1h8a1 1 0 001-1V9"/></svg>Export<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></button>
+      <div id="export-menu" role="menu" hidden><button id="export-svg" role="menuitem">SVG</button><button id="export-png" role="menuitem">PNG</button></div></div>
+    <input type="file" id="file" accept=".json,application/json" hidden />
+    <label><input type="checkbox" id="snap" checked /> Snap to grid</label><span id="status" role="status"></span>
+  </header>
   <nav id="palette"></nav>
   <svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
   <aside id="props"></aside>
+  <p id="empty">Drop a node to start.</p>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>
