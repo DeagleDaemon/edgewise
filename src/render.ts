@@ -17,6 +17,7 @@ function marker(id: string, a: Arrow, color: string, weight: number): string {
     `markerWidth="${s}" markerHeight="${s}" markerUnits="userSpaceOnUse" orient="auto-start-reverse">${body}</marker>`;
 }
 
+/** An end's anchor: the middle of its side, or the free point. */
 export function point(doc: Doc, e: End): { x: number; y: number } | null {
   if ('shapeId' in e) {
     const s = doc.shapes.find(s => s.id === e.shapeId);
@@ -25,12 +26,35 @@ export function point(doc: Doc, e: End): { x: number; y: number } | null {
   return e;
 }
 
+const SPREAD = 16; // the most room between two connectors that share a side
+/**
+ * Where a connector touches its shape. Several connectors on one side are spread along it, ordered by where their other
+ * ends are so they don't cross, instead of piling onto the middle. Worked out from the document each time, so nothing extra is stored.
+ */
+export function endPoint(doc: Doc, c: Connector, which: 'from' | 'to'): { x: number; y: number } | null {
+  const e = c[which], mid = point(doc, e);
+  if (!mid || !('shapeId' in e)) return mid;
+  const s = doc.shapes.find(s => s.id === e.shapeId)!, vertical = e.port === 'left' || e.port === 'right';
+  const mates: { id: string; key: number }[] = [];
+  for (const o of doc.connectors) for (const w of ['from', 'to'] as const) {
+    const oe = o[w];
+    if (!('shapeId' in oe) || oe.shapeId !== e.shapeId || oe.port !== e.port) continue;
+    const far = point(doc, o[w === 'from' ? 'to' : 'from']);
+    mates.push({ id: `${o.id}:${w}`, key: far ? (vertical ? far.y : far.x) : 0 });
+  }
+  if (mates.length < 2) return mid;
+  mates.sort((a, b) => a.key - b.key || (a.id < b.id ? -1 : 1));
+  const i = mates.findIndex(m => m.id === `${c.id}:${which}`), n = mates.length;
+  const step = Math.min(Math.floor((vertical ? s.h : s.w) / (n + 1)), SPREAD), off = (i - (n - 1) / 2) * step;
+  return vertical ? { x: mid.x, y: Math.round(mid.y + off) } : { x: Math.round(mid.x + off), y: mid.y };
+}
+
 type Pt = { x: number; y: number };
 const CORNER = 8; // radius of an elbow's bends, one grid step
 
 /** The corner points of a connector's route, or null if an end points at a shape that no longer exists. */
 export function routePoints(doc: Doc, c: Connector): Pt[] | null {
-  const a = point(doc, c.from), b = point(doc, c.to);
+  const a = endPoint(doc, c, 'from'), b = endPoint(doc, c, 'to');
   if (!a || !b) return null;
   let pts: Pt[];
   if (c.route === 'elbow') {

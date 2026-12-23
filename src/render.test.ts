@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { connectorD, diagramMarkup, labelPoint, routePoints } from './render';
+import { connectorD, diagramMarkup, endPoint, labelPoint, routePoints } from './render';
 import { newDoc, type Connector } from './types';
 
 const base = (from: Connector['from'], route: Connector['route']): Connector => ({
@@ -43,4 +43,18 @@ test('a label sits at the middle of the route and the line is masked behind it',
   expect(m).toContain('mask="url(#k-c)"');
   expect(m).toContain('calls &lt;API&gt;');
   expect(diagramMarkup({ ...doc, connectors: [{ ...c, label: undefined }] })).not.toContain('mask');
+});
+test('connectors that share a side are spread along it, ordered by their other ends', () => {
+  const doc = newDoc();
+  const box = (id: string, x: number, y: number) => ({ id, type: 'rect' as const, x, y, w: 100, h: 40, text: '', style: { fill: '#fff', stroke: '#000', strokeWidth: 1 } });
+  doc.shapes.push(box('a', 0, 100), box('up', 300, 0), box('down', 300, 200), box('mid', 300, 100));
+  const link = (id: string, to: string): Connector => ({ ...base({ shapeId: 'a', port: 'right' }, 'elbow'), id, to: { shapeId: to, port: 'left' } });
+  doc.connectors.push(link('c1', 'down'), link('c2', 'up'));
+  const ys = doc.connectors.map(c => endPoint(doc, c, 'from')!.y);
+  expect(ys).toEqual([127, 114]); // 'down' is below, so it leaves lower; the side's middle is 120, step 13, so 120 +/- 6.5 rounded
+  doc.connectors.push(link('c3', 'mid'));
+  expect(doc.connectors.map(c => endPoint(doc, c, 'from')!.y)).toEqual([130, 110, 120]); // three: step 10, the middle one stays put
+  expect(doc.connectors.map(c => endPoint(doc, c, 'to')!.y).every(y => [20, 220, 120].includes(y))).toBe(true); // lone ends stay at the middle
+  const only = { ...doc, connectors: [doc.connectors[0]] };
+  expect(endPoint(only, only.connectors[0], 'from')).toEqual({ x: 100, y: 120 }); // a lone connector keeps the middle
 });

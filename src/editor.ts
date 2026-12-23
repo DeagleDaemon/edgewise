@@ -3,7 +3,7 @@ import { buildClip, instantiate, parseClip, type Clip } from './clipboard';
 import { pngBlob, svgString } from './export';
 import { parseDoc, serialize } from './file';
 import { History } from './history';
-import { connectorD, labelPoint, point, render, routePoints } from './render';
+import { connectorD, endPoint, labelPoint, render, routePoints } from './render';
 import { CATEGORIES, containerCategory, containerColors, newConnector, newShape, orderShapes, type Category } from './defaults';
 import { ICONS } from './icons';
 import { PORTS, SHAPE_LABELS } from './shapes';
@@ -239,7 +239,7 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
     }
     if (sc) {
       for (const end of ['from', 'to'] as const) {
-        const p = point(doc, sc[end]);
+        const p = endPoint(doc, sc, end);
         if (p) h += `<circle data-end="${end}" cx="${p.x}" cy="${p.y}" r="${r}" fill="var(--surface)" stroke="${BLUE}" stroke-width="${1.5 / k}" style="cursor:move"/>`;
       }
     }
@@ -530,7 +530,7 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
     const editLine = editConn; editConn = null;
     if (drag?.kind === 'move' && !drag.moved && !drag.shift) sel = expand([drag.clicked]); // plain click narrows to the group
     if (drag?.kind === 'connect') {
-      const c = conn(drag.id), a = point(doc, c.from)!, b = point(doc, c.to)!;
+      const c = conn(drag.id), a = endPoint(doc, c, 'from')!, b = endPoint(doc, c, 'to')!;
       if (!('shapeId' in c.to) && Math.hypot(a.x - b.x, a.y - b.y) * view.k < 8) {
         doc.connectors = doc.connectors.filter(x => x !== c); // a click on a port, not a drag
       } else selConn = c.id;

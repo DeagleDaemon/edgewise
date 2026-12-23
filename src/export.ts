@@ -1,4 +1,4 @@
-import { diagramMarkup, point } from './render';
+import { diagramMarkup, endPoint } from './render';
 import type { Doc } from './types';
 
 export interface Box { x: number; y: number; w: number; h: number }
@@ -8,7 +8,7 @@ export function exportBox(doc: Doc): Box | null {
   const xs: number[] = [], ys: number[] = [];
   for (const s of doc.shapes) { xs.push(s.x, s.x + s.w); ys.push(s.y, s.y + s.h); }
   for (const c of doc.connectors) {
-    for (const e of [c.from, c.to]) { const p = point(doc, e); if (p) { xs.push(p.x); ys.push(p.y); } }
+    for (const e of ['from', 'to'] as const) { const p = endPoint(doc, c, e); if (p) { xs.push(p.x); ys.push(p.y); } }
   }
   if (!xs.length) return null;
   const arrow = Math.max(0, ...doc.connectors.flatMap(c => [c.startArrow.size, c.endArrow.size]));
