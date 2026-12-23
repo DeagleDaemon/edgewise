@@ -23,6 +23,7 @@ export interface AppOptions {
 
 const MAX_BODY = 100_000, MAX_API_BODY = 10_000, MAX_BUSY = 4, SESSION_MS = 14 * 86_400_000, MAX_TOKENS = 10;
 const COOKIE = 'ew_session';
+const ACTIVITY = ['open_file', 'save_file', 'export_svg', 'export_png', 'generate_code'];
 
 interface Bucket { n: number; t: number }
 function take(b: Bucket, burst: number, perMin: number): boolean {
@@ -46,6 +47,10 @@ export function createApp(o: AppOptions): Server {
     for (const [k, s] of sessionCache) if (s.until < now) sessionCache.delete(k);
   }, 60_000);
   sweep.unref();
+
+  /** Never lets a failed log write break the request it describes. Details are short labels: no passwords, tokens or diagram code. */
+  const audit = (req: IncomingMessage, e: { user?: User | null; email?: string; action: string; detail?: string }) =>
+    store.audit({ userId: e.user?.id, email: e.user?.email ?? e.email, action: e.action, detail: e.detail, ip: clientIp(req) }).catch(() => console.error('audit write failed'));
 
   const limited = (key: string) => {
     let b = buckets.get(key);
@@ -102,18 +107,20 @@ export function createApp(o: AppOptions): Server {
       if (!email || typeof password !== 'string' || password.length > 1000) return fail(res, 400, 'Enter your email and password.');
       const now = Date.now(), byIp = fails.get('ip:' + ip), byEmail = fails.get('em:' + email);
       if ((byIp && byIp.n >= 10 && byIp.until > now) || (byEmail && byEmail.n >= 5 && byEmail.until > now))
-        return fail(res, 429, 'Too many tries. Wait 15 minutes and try again.', { 'retry-after': 900 });
+        { await audit(req, { email, action: 'login_blocked', detail: 'too many failed tries' }); return fail(res, 429, 'Too many tries. Wait 15 minutes and try again.', { 'retry-after': 900 }); }
       if (hashing >= 2) return fail(res, 503, 'The server is busy. Try again in a moment.', { 'retry-after': 2 });
       hashing++;
       let user: User | undefined, ok = false;
       try { user = await store.userByEmail(email); ok = (await checkPassword(password, user?.passwordHash)) && !!user && !user.disabled; } finally { hashing--; }
       if (!ok || !user) {
         for (const k of ['ip:' + ip, 'em:' + email]) { const f = fails.get(k); fails.set(k, { n: (f && f.until > now ? f.n : 0) + 1, until: now + 900_000 }); }
+        await audit(req, { user, email, action: 'login_failed', detail: !user ? 'unknown email' : user.disabled ? 'account disabled' : 'wrong password' });
         return fail(res, 401, 'The email or password is not right.');
       }
       fails.delete('em:' + email);
       const token = newSecret('');
       await store.createSession(sha256(token), user.id, now + SESSION_MS);
+      await audit(req, { user, action: 'login' });
       return send(res, 200, { email: user.email }, { 'set-cookie': setCookie(token, SESSION_MS / 1000) });
     }
 
@@ -123,6 +130,7 @@ export function createApp(o: AppOptions): Server {
 
     if (path === '/api/logout' && method === 'POST') {
       sessionCache.delete(hash); await store.deleteSession(hash);
+      await audit(req, { user, action: 'logout' });
       return send(res, 200, { ok: true }, { 'set-cookie': setCookie('', 0) });
     }
     if (path === '/api/me' && method === 'GET') return send(res, 200, { email: user.email });
@@ -134,10 +142,11 @@ export function createApp(o: AppOptions): Server {
       if (hashing >= 2) return fail(res, 503, 'The server is busy. Try again in a moment.', { 'retry-after': 2 });
       hashing++;
       try {
-        if (!(await checkPassword(current, user.passwordHash))) return fail(res, 401, 'The current password is not right.');
+        if (!(await checkPassword(current, user.passwordHash))) { await audit(req, { user, action: 'password_change_failed', detail: 'wrong current password' }); return fail(res, 401, 'The current password is not right.'); }
         await store.setPassword(user.id, await hashPassword(next)); // signs this browser out too, so it asks for the new password
       } finally { hashing--; }
       sessionCache.clear();
+      await audit(req, { user, action: 'password_changed', detail: 'signed out everywhere' });
       return send(res, 200, { ok: true }, { 'set-cookie': setCookie('', 0) });
     }
     if (path === '/api/tokens' && method === 'GET') return send(res, 200, { tokens: await store.listTokens(user.id) });
@@ -147,10 +156,22 @@ export function createApp(o: AppOptions): Server {
       if ((await store.listTokens(user.id)).length >= MAX_TOKENS) return fail(res, 400, `You can have ${MAX_TOKENS} tokens. Revoke one first.`);
       const token = newSecret('ew_pat_');
       const id = await store.createToken(user.id, name, sha256(token));
+      await audit(req, { user, action: 'token_created', detail: name });
       return send(res, 201, { id, name, token }); // the only time the token is shown
     }
     const m = /^\/api\/tokens\/(\d{1,10})$/.exec(path);
-    if (m && method === 'DELETE') return (await store.revokeToken(user.id, Number(m[1]))) ? send(res, 200, { ok: true }) : fail(res, 404, 'There is no such token.');
+    if (m && method === 'DELETE') {
+      const name = (await store.listTokens(user.id)).find(x => x.id === Number(m[1]))?.name;
+      if (!(await store.revokeToken(user.id, Number(m[1])))) return fail(res, 404, 'There is no such token.');
+      await audit(req, { user, action: 'token_revoked', detail: name });
+      return send(res, 200, { ok: true });
+    }
+    if (path === '/api/activity' && method === 'POST') { // what the app did in this browser: only these labels are accepted, never content
+      const a = typeof body.action === 'string' ? body.action : '';
+      if (!ACTIVITY.includes(a)) return fail(res, 400, 'Unknown action.');
+      await audit(req, { user, action: 'app_' + a });
+      return send(res, 200, { ok: true });
+    }
     return fail(res, 404, 'Not found.');
   }
 
@@ -161,12 +182,17 @@ export function createApp(o: AppOptions): Server {
     if (limited('ip:' + clientIp(req)) || !take(everyone, ALL, ALL)) return rpcError(res, 429, 'Too many requests. Wait a little and try again.', { 'retry-after': 5 });
     const bearer = /^Bearer (ew_pat_[\w-]{20,100})$/.exec(String(req.headers.authorization ?? ''))?.[1];
     const user = bearer ? await store.tokenUser(sha256(bearer)) : undefined;
+    if (!user && bearer) await audit(req, { action: 'mcp_denied', detail: 'unknown or revoked token' });
     if (!user) return rpcError(res, 401, 'Sign in required. Create an access token in Edgewise (Account) and send it as Authorization: Bearer <token>.', { 'www-authenticate': 'Bearer realm="edgewise"' });
     if (limited('user:' + user.id)) return rpcError(res, 429, 'Too many requests. Wait a little and try again.', { 'retry-after': 5 });
     if (busy >= MAX_BUSY) return rpcError(res, 503, 'The server is busy. Try again in a moment.', { 'retry-after': 2 });
     busy++;
     try {
       const body = await readBody(req, MAX_BODY);
+      for (const m of [body].flat()) { // which tools were used, by name only
+        const call = m as { method?: unknown; params?: { name?: unknown } };
+        if (call?.method === 'tools/call' && typeof call.params?.name === 'string') await audit(req, { user, action: 'mcp_tool', detail: call.params.name });
+      }
       const server = buildServer('remote');
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       res.on('close', () => { void transport.close(); void server.close(); });

@@ -195,3 +195,37 @@ test('limits each client address on /mcp, and a different address is not affecte
   assert.notEqual((await ping('203.0.113.10')).status, 429);
   lim.close();
 });
+
+// ---- the audit log ----
+test('the audit log records sign-ins, token changes, tool use and app activity, and never secrets or diagram code', async () => {
+  const email = 'audit@example.com', from = fresh();
+  await store.createUser(email, await hashPassword(PW));
+  const bad = await login(email, 'my secret wrong guess', from);
+  assert.equal(bad.r.status, 401);
+  await login('ghost@example.com', 'another wrong guess', from);
+  const { cookie, r } = await login(email, PW, from);
+  assert.equal(r.status, 200);
+  const made = await (await req('/api/tokens', { body: { name: 'audit laptop' }, headers: { cookie }, from })).json();
+  const client = new Client({ name: 'test', version: '0' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(base + '/mcp'), { requestInit: { headers: { authorization: `Bearer ${made.token}`, 'x-forwarded-for': from } } }));
+  await client.callTool({ name: 'check_code', arguments: { code: 'SecretNode > OtherSecret' } });
+  await client.close();
+  assert.equal((await req('/api/activity', { body: { action: 'export_png' }, headers: { cookie }, from })).status, 200);
+  assert.equal((await req('/api/activity', { body: { action: 'drop tables' }, headers: { cookie }, from })).status, 400);
+  await req(`/api/tokens/${made.id}`, { method: 'DELETE', headers: { cookie }, from });
+  await req('/api/logout', { body: {}, headers: { cookie }, from });
+  await rpc({ authorization: 'Bearer ew_pat_' + 'y'.repeat(43) }, from);
+
+  const mine = (await store.auditList({ email, limit: 100 })).reverse().map(x => [x.action, x.detail]);
+  assert.deepEqual(mine, [
+    ['login_failed', 'wrong password'], ['login', null], ['token_created', 'audit laptop'], ['mcp_tool', 'check_code'],
+    ['app_export_png', null], ['token_revoked', 'audit laptop'], ['logout', null],
+  ]);
+  const ghost = await store.auditList({ email: 'ghost@example.com', limit: 5 });
+  assert.deepEqual(ghost.map(x => [x.action, x.detail, x.userId]), [['login_failed', 'unknown email', null]]);
+  const all = JSON.stringify(await store.auditList({ limit: 1000 }));
+  for (const secret of [PW, 'my secret wrong guess', 'another wrong guess', made.token, 'SecretNode', 'OtherSecret']) assert.ok(!all.includes(secret), secret);
+  assert.ok((await store.auditList({ limit: 1000 })).every(x => typeof x.at === 'number' && x.at > 1e12));
+  assert.ok((await store.auditList({ limit: 1000 })).some(x => x.action === 'mcp_denied' && x.ip === from));
+  assert.ok(mine.length === 7 && (await store.auditList({ email, limit: 100 })).every(x => x.ip === from));
+});

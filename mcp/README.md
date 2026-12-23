@@ -12,7 +12,8 @@ The public server needs an Edgewise account, as does the whole app (the service 
 claude mcp add --transport http edgewise https://edgewise.nulldev.co.za/mcp --header "Authorization: Bearer ew_pat_..."
 ```
 
-2. Revoke the token under Account whenever you like; it stops working at once. A disabled account's tokens stop too.
+2. Sign-ins, token changes and the tools you call (by name, never the diagram code) go in an audit log that an administrator can read.
+3. Revoke the token under Account whenever you like; it stops working at once. A disabled account's tokens stop too.
 
 The tools are the same, but the server never touches files. `create_diagram` returns the text of the `.json` file, `export_diagram` returns the SVG as text or the PNG as an image (add `format: "png"`), and `read_diagram` takes the file's text (`json`) instead of a path. Ask Claude to save the result where you want it. Diagram code is not logged or kept.
 

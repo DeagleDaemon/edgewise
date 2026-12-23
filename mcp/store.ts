@@ -2,6 +2,8 @@ import mysql, { type Pool, type ResultSetHeader, type RowDataPacket } from 'mysq
 import { readFileSync } from 'node:fs';
 
 export interface User { id: number; email: string; passwordHash: string; disabled: boolean; createdAt: number }
+export interface AuditEvent { userId?: number | null; email?: string | null; action: string; detail?: string | null; ip?: string | null; at?: number }
+export interface AuditRow { id: number; at: number; userId: number | null; email: string | null; action: string; detail: string | null; ip: string | null }
 export interface TokenRow { id: number; name: string; createdAt: number; lastUsedAt: number | null }
 
 /** Everything the accounts need from a database. MySQL in production, memory in tests. Times are epoch milliseconds. */
@@ -20,6 +22,9 @@ export interface Store {
   listTokens(userId: number): Promise<TokenRow[]>;
   revokeToken(userId: number, id: number): Promise<boolean>;
   tokenUser(hash: string): Promise<User | undefined>;
+  /** Append-only record of who did what. Rows keep the email as it was, so they still read after an account is deleted. */
+  audit(e: AuditEvent): Promise<void>;
+  auditList(q: { email?: string; since?: number; limit: number }): Promise<AuditRow[]>; // newest first
   close(): Promise<void>;
 }
 
@@ -48,6 +53,19 @@ const MIGRATIONS: [string, string[]][] = [
       last_used_at BIGINT NULL,
       INDEX (user_id),
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  ]],
+  ['002-audit-log', [
+    `CREATE TABLE audit_log (
+      id BIGINT AUTO_INCREMENT PRIMARY KEY,
+      at BIGINT NOT NULL,
+      user_id INT NULL,
+      email VARCHAR(254) NULL,
+      action VARCHAR(40) NOT NULL,
+      detail VARCHAR(255) NULL,
+      ip VARCHAR(45) NULL,
+      INDEX (at),
+      INDEX (email, at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
   ]],
 ];
@@ -121,6 +139,17 @@ export function mysqlStore(url: string): Store {
       void pool.execute('UPDATE access_tokens SET last_used_at = ? WHERE id = ?', [Date.now(), r.tid]).catch(() => {});
       return user(r);
     },
+    async audit(e) {
+      await pool.execute('INSERT INTO audit_log (at, user_id, email, action, detail, ip) VALUES (?, ?, ?, ?, ?, ?)',
+        [e.at ?? Date.now(), e.userId ?? null, e.email?.slice(0, 254) ?? null, e.action.slice(0, 40), e.detail?.slice(0, 255) ?? null, e.ip?.slice(0, 45) ?? null]);
+    },
+    async auditList({ email, since, limit }) {
+      const where = [email ? 'email = ?' : '', since ? 'at >= ?' : ''].filter(Boolean).join(' AND ');
+      const args = [...(email ? [email] : []), ...(since ? [since] : [])];
+      return (await rows<RowDataPacket & { id: number; at: number; user_id: number | null; email: string | null; action: string; detail: string | null; ip: string | null }>(
+        `SELECT id, at, user_id, email, action, detail, ip FROM audit_log ${where ? 'WHERE ' + where : ''} ORDER BY id DESC LIMIT ${Math.min(Math.max(1, Math.floor(limit)), 10000)}`, args))
+        .map(r => ({ id: r.id, at: r.at, userId: r.user_id, email: r.email, action: r.action, detail: r.detail, ip: r.ip }));
+    },
     close: () => pool.end(),
   };
 }
@@ -129,6 +158,7 @@ export function memoryStore(): Store {
   let nextUser = 1, nextToken = 1;
   const users = new Map<number, User>(), sessions = new Map<string, { userId: number; expiresAt: number }>();
   const tokens = new Map<number, { userId: number; name: string; hash: string; createdAt: number; lastUsedAt: number | null }>();
+  const log: AuditRow[] = [];
   const live = (id: number) => { const u = users.get(id); return u && !u.disabled ? u : undefined; };
   return {
     async migrate() {},
@@ -149,6 +179,8 @@ export function memoryStore(): Store {
     async listTokens(userId) { return [...tokens].filter(([, t]) => t.userId === userId).map(([id, t]) => ({ id, name: t.name, createdAt: t.createdAt, lastUsedAt: t.lastUsedAt })); },
     async revokeToken(userId, id) { return tokens.get(id)?.userId === userId && tokens.delete(id); },
     async tokenUser(hash) { const t = [...tokens.values()].find(x => x.hash === hash); if (!t) return undefined; t.lastUsedAt = Date.now(); return live(t.userId); },
+    async audit(e) { log.push({ id: log.length + 1, at: e.at ?? Date.now(), userId: e.userId ?? null, email: e.email ?? null, action: e.action, detail: e.detail ?? null, ip: e.ip ?? null }); },
+    async auditList({ email, since, limit }) { return log.filter(r => (!email || r.email === email) && (!since || r.at >= since)).reverse().slice(0, limit); },
     async close() {},
   };
 }

@@ -4,6 +4,7 @@
 #   deploy/admin.sh <ssh-host> create-user <email>       prints a password once
 #   deploy/admin.sh <ssh-host> reset-password <email>    prints a new password once and signs that person out everywhere
 #   deploy/admin.sh <ssh-host> disable <email> | enable <email> | delete-user <email>
+#   deploy/admin.sh <ssh-host> audit [email] [days]      who signed in and what they did, newest first (default 30 days)
 set -euo pipefail
 host="${1:?usage: admin.sh ssh-host command [email]}"; shift
 [ "$#" -ge 1 ] || { echo "usage: admin.sh ssh-host command [email]" >&2; exit 1; }

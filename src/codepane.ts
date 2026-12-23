@@ -1,3 +1,4 @@
+import { reportActivity } from './account';
 import { compile } from './dsl/build';
 import type { Doc } from './types';
 
@@ -56,7 +57,7 @@ export function initCodePane(h: { doc: Doc; dark: () => boolean; apply: (d: Doc)
     if (edited && !confirm('Generating replaces the canvas, including anything you changed by hand. Continue?')) return;
     h.apply(r.doc);
     generated = key(); lastSource = text.value;
-    h.status('Generated from code.');
+    h.status('Generated from code.'); reportActivity('generate_code');
   }
   gen.onclick = generate;
   text.onkeydown = e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); generate(); } };
