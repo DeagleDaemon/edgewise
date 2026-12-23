@@ -4,7 +4,7 @@
 export interface Item { id: string; w: number; h: number }
 export const GAP_MAIN = 64, GAP_CROSS = 24;
 
-export function layered(items: Item[], edges: [string, string][], dir: 'right' | 'down'): { pos: Map<string, { x: number; y: number }>; w: number; h: number } {
+export function layered(items: Item[], edges: [string, string][], dir: 'right' | 'down', gap = GAP_MAIN): { pos: Map<string, { x: number; y: number }>; w: number; h: number } {
   const index = new Map(items.map((it, i) => [it.id, i]));
   const out: number[][] = items.map(() => []), inn: number[][] = items.map(() => []);
   const seen = new Set<string>();
@@ -63,8 +63,8 @@ export function layered(items: Item[], edges: [string, string][], dir: 'right' |
       pos.set(it.id, dir === 'right' ? { x: m, y: c } : { x: c, y: m });
       c += cross(it) + GAP_CROSS;
     }
-    m += depth + GAP_MAIN;
+    m += depth + gap;
   });
-  m = Math.max(0, m - GAP_MAIN);
+  m = Math.max(0, m - gap);
   return { pos, w: dir === 'right' ? m : span, h: dir === 'right' ? span : m };
 }

@@ -2,6 +2,7 @@ import { intersects, resolveEnd, resizeBox, snapToGuides, type Box, type GuideLi
 import { buildClip, instantiate, parseClip, type Clip } from './clipboard';
 import { pngBlob, svgString } from './export';
 import { parseDoc, serialize } from './file';
+import { initCodePane } from './codepane';
 import { History } from './history';
 import { connectorD, endPoint, labelPoint, render, routePoints } from './render';
 import { CATEGORIES, containerCategory, containerColors, newConnector, newShape, orderShapes, type Category } from './defaults';
@@ -42,19 +43,21 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
   let editConn: string | null = null; // a double press on a line opens its label editor on release
   let editAfter: string | null = null; // a double press on a shape opens its text editor on release
   let panelKey = '\0';
+  let codePane: ReturnType<typeof initCodePane> | undefined;
 
   // ---- history (view, selection and the snap toggle are not part of it) ----
-  const snapshot = () => JSON.stringify({ shapes: doc.shapes, connectors: doc.connectors });
+  const snapshot = () => JSON.stringify({ shapes: doc.shapes, connectors: doc.connectors, source: doc.source });
   const hist = new History(snapshot());
   const undoBtn = document.querySelector<HTMLButtonElement>('#undo')!, redoBtn = document.querySelector<HTMLButtonElement>('#redo')!;
   function syncHistory() { undoBtn.disabled = !hist.canUndo; redoBtn.disabled = !hist.canRedo; }
   function commit() { if (hist.commit(snapshot())) syncHistory(); }
   function restore(s: string | null) {
     if (s === null) return;
-    Object.assign(doc, JSON.parse(s) as Pick<Doc, 'shapes' | 'connectors'>);
+    delete doc.source;
+    Object.assign(doc, JSON.parse(s) as Pick<Doc, 'shapes' | 'connectors' | 'source'>);
     sel = new Set([...sel].filter(id => doc.shapes.some(x => x.id === id)));
     if (selConn && !doc.connectors.some(c => c.id === selConn)) selConn = null;
-    hover = null; panelKey = '\0'; syncHistory(); draw();
+    hover = null; panelKey = '\0'; syncHistory(); draw(); codePane?.sync(false);
   }
   const undo = () => { if (!drag) restore(hist.undo()); };
   const redo = () => { if (!drag) restore(hist.redo()); };
@@ -124,17 +127,22 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
   document.addEventListener('pointerdown', e => { if (!exportMenu.hidden && !(e.target as Node).parentElement?.closest('.menu')) setMenu(false); });
   document.querySelector<HTMLButtonElement>('#export-svg')!.onclick = () => { setMenu(false, true); exportSvg(); };
   document.querySelector<HTMLButtonElement>('#export-png')!.onclick = () => { setMenu(false, true); void exportPng(); };
+  function resetView() {
+    sel.clear(); selConn = null; hover = null;
+    view.k = 1;
+    view.x = doc.shapes.length ? 40 - Math.min(...doc.shapes.map(s => s.x)) : 0;
+    view.y = doc.shapes.length ? 40 - Math.min(...doc.shapes.map(s => s.y)) : 0;
+  }
   async function openFile(f: File) {
     if (f.size > 10_000_000) { setStatus("Couldn't open that file. It is over 10 MB.", true); return; }
     const r = parseDoc(await f.text());
     if ('error' in r) { setStatus(`Couldn't open that file. ${r.error}`, true); return; }
     doc.grid = r.doc.grid; doc.shapes = r.doc.shapes; doc.connectors = r.doc.connectors; // the parsed objects are used as they are, so nothing is altered
+    if (r.doc.source !== undefined) doc.source = r.doc.source; else delete doc.source;
     snapBox.checked = doc.grid.snap;
-    sel.clear(); selConn = null; hover = null;
-    view.k = 1;
-    view.x = doc.shapes.length ? 40 - Math.min(...doc.shapes.map(s => s.x)) : 0;
-    view.y = doc.shapes.length ? 40 - Math.min(...doc.shapes.map(s => s.y)) : 0;
+    resetView();
     changed(); // one history step, so Ctrl+Z brings back what was open before
+    codePane?.sync(true);
     setStatus('Opened.');
   }
   document.querySelector<HTMLButtonElement>('#save')!.onclick = save;
@@ -614,6 +622,11 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
   }
 
   draw();
+  codePane = initCodePane({
+    doc, dark: isDark, status: setStatus,
+    apply(d) { doc.shapes = d.shapes; doc.connectors = d.connectors; doc.source = d.source; resetView(); changed(); },
+  });
+  codePane.sync(true);
 
   /** The theme was switched by the user: carry the diagram's swatch colors across, as one undo step. */
   return {

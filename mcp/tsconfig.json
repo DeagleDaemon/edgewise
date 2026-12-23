@@ -1,0 +1,6 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "lib": ["ES2022", "DOM"], "types": ["node"], "noEmit": true },
+  "include": ["server.ts", "http.ts", "tools.ts", "../src/dsl", "../src/export.ts", "../src/file.ts"],
+  "exclude": ["../src/**/*.test.ts"]
+}

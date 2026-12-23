@@ -1,10 +1,10 @@
 import { CAT, containerColors, newConnector, newShape, orderShapes, SIZES, type Category } from '../defaults';
 import { STROKE, parseHex } from '../swatches';
 import { ICON_NAMES, type Connector, type Doc, type IconName, type Port, type Shape, type ShapeType } from '../types';
-import { layered, type Item } from './layout';
+import { GAP_MAIN, layered, type Item } from './layout';
 import { parse, type DNode, type ParseError } from './parse';
 
-export interface BuildOptions { dark?: boolean }
+export interface BuildOptions { dark?: boolean; maxNodes?: number; maxEdges?: number }
 export type BuildResult = { doc: Doc } | { errors: ParseError[] };
 
 const up8 = (v: number) => Math.ceil(v / 8) * 8;
@@ -23,13 +23,15 @@ const ICON_ALIASES: Record<string, IconName> = {
 };
 const SHAPES: ShapeType[] = ['rect', 'rounded', 'ellipse', 'diamond', 'triangle', 'parallelogram', 'cylinder'];
 const NODE_KEYS = ['icon', 'shape', 'label'], GROUP_KEYS = ['color', 'label'], EDGE_KEYS = ['color', 'style', 'route'];
-export const ICON_HELP = [...ICON_NAMES, ...Object.keys(ICON_ALIASES)].join(', ');
+export const ICON_HELP = `${ICON_NAMES.join(', ')}, or an Eraser name such as aws-ec2 or aws-rds`;
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'node';
 
 export function compile(source: string, opts: BuildOptions = {}): BuildResult {
   const dark = !!opts.dark, p = parse(source), errors = [...p.errors];
   const bad = (line: number, message: string) => errors.push({ line, message });
+  if (opts.maxNodes !== undefined && p.nodes.size > opts.maxNodes) return { errors: [{ line: 1, message: `There are ${p.nodes.size} nodes and groups. The limit here is ${opts.maxNodes}.` }] };
+  if (opts.maxEdges !== undefined && p.edges.length > opts.maxEdges) return { errors: [{ line: 1, message: `There are ${p.edges.length} edges. The limit here is ${opts.maxEdges}.` }] };
   const unknown = (props: Record<string, string>, ok: string[], line: number, what: string) => {
     for (const k of Object.keys(props)) if (!ok.includes(k)) bad(line, `"${k}" is not a ${what} property. Use: ${ok.join(', ')}.`);
   };
@@ -54,7 +56,7 @@ export function compile(source: string, opts: BuildOptions = {}): BuildResult {
       if (pr.icon) {
         const k = pr.icon.toLowerCase();
         icon = (ICON_NAMES as readonly string[]).includes(k) ? (k as IconName) : ICON_ALIASES[k];
-        if (!icon) bad(n.line, `"${pr.icon}" is not an icon. Use: ${ICON_HELP}.`);
+        if (!icon) bad(n.line, `"${pr.icon}" is not an icon. Use ${ICON_HELP}.`);
       }
       let type: ShapeType = 'rect';
       if (pr.shape) {
@@ -85,7 +87,7 @@ export function compile(source: string, opts: BuildOptions = {}): BuildResult {
   const size = new Map<DNode, { w: number; h: number }>(), rel = new Map<DNode, { x: number; y: number }>();
   const chain = (n: DNode) => { const c: DNode[] = []; for (let x: DNode | undefined = n; x; x = x.parent) c.unshift(x); return c; };
   // an edge joins the two items that sit side by side just below the groups the ends share
-  const lifted = new Map<DNode | null, [string, string][]>();
+  const lifted = new Map<DNode | null, [string, string][]>(), labelLen = new Map<DNode | null, number>();
   for (const e of p.edges) {
     const a = chain(p.nodes.get(e.from)!), b = chain(p.nodes.get(e.to)!);
     let i = 0;
@@ -93,10 +95,13 @@ export function compile(source: string, opts: BuildOptions = {}): BuildResult {
     if (i === a.length || i === b.length) continue; // one end is inside the other
     const key = i === 0 ? null : a[i - 1];
     (lifted.get(key) ?? lifted.set(key, []).get(key)!).push([a[i].name, b[i].name]);
+    labelLen.set(key, Math.max(labelLen.get(key) ?? 0, e.label?.length ?? 0));
   }
   const laidOut = (kids: DNode[], parent: DNode | null) => {
     const items: Item[] = kids.map(k => ({ id: k.name, ...(size.get(k) ?? leafSize(k)) }));
-    return layered(items, lifted.get(parent) ?? [], p.direction);
+    // a labelled edge needs room for its text between the two ends
+    const gap = Math.max(GAP_MAIN, up8((labelLen.get(parent) ?? 0) * 6.4 + 48));
+    return layered(items, lifted.get(parent) ?? [], p.direction, p.direction === 'right' ? gap : GAP_MAIN);
   };
   const leafSize = (n: DNode) => {
     const l = look.get(n)!, [bw, bh] = SIZES[l.type];
@@ -134,7 +139,7 @@ export function compile(source: string, opts: BuildOptions = {}): BuildResult {
   for (const r of p.roots) make(r, 0, 0);
   if (p.title) {
     const t = newShape('text', 'title', 0, 0, snap, dark);
-    shapes.push({ ...t, x: 0, y: 0, w: up8(p.title.length * 9 + 16), h: 32, text: p.title });
+    shapes.push({ ...t, x: 0, y: 0, w: up8(p.title.length * 7.6 + 16), h: 32, text: p.title });
   }
 
   const connectors: Connector[] = p.edges.map((e, i) => {

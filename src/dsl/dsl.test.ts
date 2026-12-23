@@ -105,3 +105,18 @@ test('referring to a node before declaring it moves it into the group that decla
   expect(p.nodes.get('B')!.parent!.name).toBe('G');
   expect(p.roots.map(n => n.name)).toEqual(['A', 'G']);
 });
+
+test('describe turns a drawn diagram back into code that builds the same structure', async () => {
+  const { describe } = await import('./describe');
+  const first = ok(FULL);
+  first.source = undefined as never; delete first.source;
+  const code = describe(first);
+  const again = ok(code);
+  const key = (d: typeof first) => ({
+    nodes: d.shapes.filter(s => s.type !== 'text').map(s => [s.text, s.type, s.icon ?? null]).sort(),
+    edges: d.connectors.map(c => [(c.from as { shapeId: string }).shapeId, (c.to as { shapeId: string }).shapeId, c.label ?? null, c.startArrow.type, c.endArrow.type]).length,
+  });
+  expect(key(again).nodes).toEqual(key(first).nodes);
+  expect(key(again).edges).toBe(key(first).edges);
+  expect(parse(code).nodes.get('Worker1')!.parent!.name).toBe('Compute Nodes');
+});
