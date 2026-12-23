@@ -244,7 +244,12 @@ export function createApp(o: AppOptions): Server {
         const call = m as { method?: unknown; params?: { name?: unknown } };
         if (call?.method === 'tools/call' && typeof call.params?.name === 'string') await audit(req, { user, action: 'mcp_tool', detail: call.params.name });
       }
-      const server = buildServer('remote');
+      const server = buildServer('remote', async (name, doc) => {
+        if ((await store.diagramList(user.id)).length >= MAX_DIAGRAMS) return { error: `The account already has ${MAX_DIAGRAMS} diagrams. Delete one in the app first.` };
+        const id = await store.diagramCreate(user.id, name, JSON.stringify(doc));
+        await audit(req, { user, action: 'diagram_created', detail: `id ${id}, from MCP` });
+        return { id };
+      });
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       res.on('close', () => { void transport.close(); void server.close(); });
       await server.connect(transport);

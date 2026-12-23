@@ -39,6 +39,7 @@ Add `--scope user` to `claude mcp add` to use it from every project. Run `npm te
 | `create_diagram` | Code to an Edgewise `.json` file. Open it in the app with Open. The code is kept inside the file, so it shows in the code pane. |
 | `export_diagram` | Code, or a saved `.json`, to an `.svg` or `.png`. Options: `theme`, `background` (`transparent`, `white` or a hex color), `scale` for PNG. |
 | `read_diagram` | A saved `.json` back to code, so it can be edited and created again. A diagram drawn by hand is described from its structure, which loses positions. |
+| `save_diagram` | Code to a new diagram stored in your Edgewise account (public server only, with your access token). It appears on the dashboard in the app. It never replaces an existing diagram, and the account holds up to 200. |
 
 Relative paths start in the folder Claude Code was launched from. Only `.json`, `.svg` and `.png` files are written.
 
