@@ -4,15 +4,19 @@ Lets Claude Code (or any MCP client) write a diagram as code and get back a diag
 
 ## Use the public server
 
-No install. Add it to Claude Code:
+The public server needs an Edgewise account, as does the whole app (the service itself checks the sign-in, so it holds wherever it runs). Accounts are made by an administrator (`deploy/admin.sh <ssh-host> create-user <email>`); nobody can sign themselves up.
+
+1. Sign in at `https://edgewise.nulldev.co.za`, open Account (the person icon in the top bar) and create an access token. The dialog shows the full command once:
 
 ```sh
-claude mcp add --transport http edgewise https://edgewise.nulldev.co.za/mcp
+claude mcp add --transport http edgewise https://edgewise.nulldev.co.za/mcp --header "Authorization: Bearer ew_pat_..."
 ```
 
-It has the same tools, but it never touches files. `create_diagram` returns the text of the `.json` file, `export_diagram` returns the SVG as text or the PNG as an image (add `format: "png"`), and `read_diagram` takes the file's text (`json`) instead of a path. Ask Claude to save the result where you want it. Diagram code is not logged or kept.
+2. Revoke the token under Account whenever you like; it stops working at once. A disabled account's tokens stop too.
 
-Limits: 20,000 characters of code, 300 nodes and groups, 600 edges, PNG up to 4096 px, and a request rate per address (a burst of 20, then 60 a minute). Over the limit you get a clear error or a 429.
+The tools are the same, but the server never touches files. `create_diagram` returns the text of the `.json` file, `export_diagram` returns the SVG as text or the PNG as an image (add `format: "png"`), and `read_diagram` takes the file's text (`json`) instead of a path. Ask Claude to save the result where you want it. Diagram code is not logged or kept.
+
+Limits: 20,000 characters of code, 300 nodes and groups, 600 edges, PNG up to 4096 px, and a request rate per address and per account (a burst of 20, then 60 a minute). Over the limit you get a clear error or a 429.
 
 ## Run it on your machine
 

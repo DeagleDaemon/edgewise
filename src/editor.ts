@@ -3,6 +3,7 @@ import { buildClip, instantiate, parseClip, type Clip } from './clipboard';
 import { pngBlob, svgString } from './export';
 import { parseDoc, serialize } from './file';
 import { initCodePane } from './codepane';
+import { initAccount } from './account';
 import { History } from './history';
 import { connectorD, endPoint, labelPoint, render, routePoints } from './render';
 import { CATEGORIES, containerCategory, containerColors, newConnector, newShape, orderShapes, type Category } from './defaults';
@@ -627,6 +628,7 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
     apply(d) { doc.shapes = d.shapes; doc.connectors = d.connectors; doc.source = d.source; resetView(); changed(); },
   });
   codePane.sync(true);
+  initAccount(document.querySelector<HTMLButtonElement>('#account')!, document.querySelector<HTMLDialogElement>('#account-dialog')!, setStatus);
 
   /** The theme was switched by the user: carry the diagram's swatch colors across, as one undo step. */
   return {

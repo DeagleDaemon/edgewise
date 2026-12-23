@@ -2,3 +2,8 @@ node_modules
 dist
 .DS_Store
 .idea
+
+# local credentials, never committed
+.env
+.env.*
+!.env.example

@@ -1,65 +1,197 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { createApp } from '../dist/app.js';
+import { hashPassword } from '../dist/auth.js';
+import { memoryStore } from '../dist/store.js';
 
-const start = async (port, env = {}) => {
-  const p = spawn('node', [new URL('../dist/http.js', import.meta.url).pathname], { env: { ...process.env, PORT: String(port), ...env }, stdio: ['ignore', 'ignore', 'pipe'] });
-  await new Promise(r => p.stderr.once('data', r));
-  return p;
-};
-const procs = [];
-let client;
+const ORIGIN = 'https://edgewise.test', PW = 'correct horse battery';
+const store = memoryStore();
+let srv, base, ip = 0;
+const site = mkdtempSync(join(tmpdir(), 'ew-site-'));
+mkdirSync(join(site, 'public', 'assets'), { recursive: true });
+writeFileSync(join(site, 'secret.txt'), 'outside the site');
+writeFileSync(join(site, 'public', 'index.html'), '<title>the app</title>');
+writeFileSync(join(site, 'public', 'login.html'), '<title>sign in</title>');
+writeFileSync(join(site, 'public', 'assets', 'a.js'), 'console.log(1)');
+const fresh = () => `198.51.100.${++ip}`; // each test is a different client address, so one test's tries do not limit another
 before(async () => {
-  procs.push(await start(18787, { RATE_BURST: '200' }));
-  client = new Client({ name: 'test', version: '0' });
-  await client.connect(new StreamableHTTPClientTransport(new URL('http://127.0.0.1:18787/mcp')));
+  await store.createUser('ann@example.com', await hashPassword(PW));
+  srv = createApp({ store, publicOrigin: ORIGIN, staticDir: join(site, 'public'), secureCookies: false, burst: 200, perMin: 6000 });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${srv.address().port}`;
 });
-after(async () => { await client.close(); procs.forEach(p => p.kill()); });
-const call = async (name, args) => { const r = await client.callTool({ name, arguments: args }); return { err: !!r.isError, content: r.content }; };
-const CODE = 'A [icon: server] > B: hi\nG [color: green] {\n  C\n}\nB > C';
-const post = (body, headers = {}, port = 18787, path = '/mcp') => fetch(`http://127.0.0.1:${port}${path}`, { method: 'POST', headers: { 'x-forwarded-for': '198.51.100.' + Math.floor(Math.random() * 250), 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) });
+after(() => srv.close());
 
-test('offers the file-free tools only', async () => {
+const req = (path, { method = 'POST', body, headers = {}, origin = ORIGIN, from = fresh() } = {}) => fetch(base + path, {
+  method, redirect: 'manual',
+  headers: { 'x-forwarded-for': from, ...(origin ? { origin } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...headers },
+  body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
+});
+const login = async (email = 'ann@example.com', password = PW, from) => {
+  const r = await req('/api/login', { body: { email, password }, from });
+  return { r, cookie: r.headers.get('set-cookie')?.split(';')[0] };
+};
+
+test('the app itself is closed: every page redirects to /login until you sign in', async () => {
+  for (const p of ['/', '/index.html', '/assets/a.js', '/anything', '/../secret.txt', '/%2e%2e/secret.txt', '/login.html']) {
+    const r = await req(p, { method: 'GET', origin: null });
+    assert.equal(r.status, 302, p); assert.equal(r.headers.get('location'), '/login', p);
+    assert.equal(await r.text(), '', p);
+  }
+  assert.equal((await req('/', { method: 'GET', origin: null, headers: { cookie: 'ew_session=nope' } })).status, 302);
+  assert.equal((await req('/', { method: 'HEAD', origin: null })).status, 302);
+});
+test('/login is the one public page, and sends a signed-in browser on to the app', async () => {
+  const r = await req('/login', { method: 'GET', origin: null });
+  assert.equal(r.status, 200); assert.equal(await r.text(), '<title>sign in</title>');
+  assert.equal(r.headers.get('x-frame-options'), 'DENY'); assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+  const { cookie } = await login();
+  const again = await req('/login', { method: 'GET', origin: null, headers: { cookie } });
+  assert.equal(again.status, 302); assert.equal(again.headers.get('location'), '/');
+});
+test('once signed in the app is served, and nothing outside its folder is', async () => {
+  const { cookie } = await login(), get = p => req(p, { method: 'GET', origin: null, headers: { cookie } });
+  const home = await get('/');
+  assert.equal(home.status, 200); assert.equal(await home.text(), '<title>the app</title>'); assert.equal(home.headers.get('cache-control'), 'no-cache');
+  const js = await get('/assets/a.js');
+  assert.equal(js.status, 200); assert.match(js.headers.get('content-type'), /javascript/); assert.match(js.headers.get('cache-control'), /immutable/);
+  for (const p of ['/missing.html', '/%2e%2e/secret.txt', '/..%2fsecret.txt', '/assets/..%2f..%2fsecret.txt', '/%00', '/%zz']) assert.ok([400, 404].includes((await get(p)).status), p);
+  assert.equal((await req('/', { body: {}, headers: { cookie } })).status, 405);
+  await req('/api/logout', { body: {}, headers: { cookie } });
+  assert.equal((await req('/', { method: 'GET', origin: null, headers: { cookie } })).status, 302); // signed out means closed again
+});
+test('sign-in sets a locked-down cookie and says the same thing for a wrong email and a wrong password', async () => {
+  const { r, cookie } = await login();
+  assert.equal(r.status, 200); assert.match(r.headers.get('set-cookie'), /HttpOnly; SameSite=Strict; Path=\//);
+  assert.deepEqual(await (await req('/api/me', { method: 'GET', origin: null, headers: { cookie } })).json(), { email: 'ann@example.com' });
+  const a = await login('ann@example.com', 'wrong password!!'), b = await login('nobody@example.com', 'wrong password!!');
+  assert.equal(a.r.status, 401); assert.equal(b.r.status, 401);
+  assert.equal((await a.r.json()).error, (await b.r.json()).error);
+  assert.equal(a.cookie, undefined);
+});
+test('sign-in is case-insensitive on the email and refuses a disabled account', async () => {
+  assert.equal((await login('ANN@Example.com')).r.status, 200);
+  const u = await store.createUser('off@example.com', await hashPassword(PW));
+  await store.setDisabled(u.id, true);
+  assert.equal((await login('off@example.com')).r.status, 401);
+});
+test('things that change need the site as the origin and JSON', async () => {
+  const { cookie } = await login();
+  assert.equal((await req('/api/logout', { body: {}, origin: 'https://evil.example', headers: { cookie } })).status, 403);
+  assert.equal((await req('/api/logout', { body: {}, origin: null, headers: { cookie } })).status, 403);
+  assert.equal((await req('/api/tokens', { body: 'x', headers: { cookie, 'content-type': 'text/plain' } })).status, 415);
+});
+test('logging out ends the session', async () => {
+  const { cookie } = await login();
+  assert.equal((await req('/api/logout', { body: {}, headers: { cookie } })).status, 200);
+  assert.equal((await req('/api/me', { method: 'GET', origin: null, headers: { cookie } })).status, 401);
+});
+test('repeated wrong passwords lock that email for a while, but not other accounts', async () => {
+  await store.createUser('bob@example.com', await hashPassword(PW));
+  const from = fresh();
+  for (let i = 0; i < 5; i++) assert.equal((await login('bob@example.com', 'nope nope nope', from)).r.status, 401);
+  const locked = await login('bob@example.com', PW, from);
+  assert.equal(locked.r.status, 429); assert.ok(locked.r.headers.get('retry-after'));
+  assert.equal((await login('ann@example.com', PW, from)).r.status, 200);
+});
+test('changing the password needs the current one and signs everything out', async () => {
+  await store.createUser('cy@example.com', await hashPassword(PW));
+  const { cookie } = await login('cy@example.com');
+  assert.equal((await req('/api/password', { body: { current: 'wrong', next: 'a new password here' }, headers: { cookie } })).status, 401);
+  assert.equal((await req('/api/password', { body: { current: PW, next: 'short' }, headers: { cookie } })).status, 400);
+  assert.equal((await req('/api/password', { body: { current: PW, next: 'a new password here' }, headers: { cookie } })).status, 200);
+  assert.equal((await req('/api/me', { method: 'GET', origin: null, headers: { cookie } })).status, 401);
+  assert.equal((await login('cy@example.com', PW)).r.status, 401);
+  assert.equal((await login('cy@example.com', 'a new password here')).r.status, 200);
+});
+test('tokens: created once, listed without the secret, revoked on request', async () => {
+  const { cookie } = await login();
+  const made = await (await req('/api/tokens', { body: { name: 'laptop' }, headers: { cookie } })).json();
+  assert.match(made.token, /^ew_pat_/);
+  const list = await (await req('/api/tokens', { method: 'GET', origin: null, headers: { cookie } })).json();
+  assert.ok(list.tokens.some(t => t.name === 'laptop')); assert.ok(!JSON.stringify(list).includes(made.token));
+  assert.equal((await req('/api/tokens', { body: { name: '' }, headers: { cookie } })).status, 400);
+  assert.equal((await req(`/api/tokens/${made.id}`, { method: 'DELETE', headers: { cookie } })).status, 200);
+  assert.equal((await req(`/api/tokens/${made.id}`, { method: 'DELETE', headers: { cookie } })).status, 404);
+});
+test('another account cannot revoke a token that is not theirs', async () => {
+  const a = await login(), made = await (await req('/api/tokens', { body: { name: 'mine' }, headers: { cookie: a.cookie } })).json();
+  await store.createUser('eve@example.com', await hashPassword(PW));
+  const b = await login('eve@example.com');
+  assert.equal((await req(`/api/tokens/${made.id}`, { method: 'DELETE', headers: { cookie: b.cookie } })).status, 404);
+});
+
+// ---- the MCP endpoint ----
+const makeToken = async () => {
+  const { cookie } = await login();
+  return (await (await req('/api/tokens', { body: { name: 't' }, headers: { cookie } })).json());
+};
+const rpc = (headers = {}, from = fresh(), body = { jsonrpc: '2.0', id: 1, method: 'ping' }) => req('/mcp', { body, origin: null, from, headers: { accept: 'application/json, text/event-stream', ...headers } });
+
+test('/mcp refuses a request with no token, a wrong token or only a session cookie', async () => {
+  const none = await rpc();
+  assert.equal(none.status, 401); assert.match(none.headers.get('www-authenticate'), /Bearer/);
+  assert.equal((await rpc({ authorization: 'Bearer ew_pat_' + 'x'.repeat(43) })).status, 401);
+  assert.equal((await rpc({ authorization: 'Bearer nonsense' })).status, 401);
+  const { cookie } = await login();
+  assert.equal((await rpc({ cookie })).status, 401);
+});
+test('a revoked token or a disabled account stops working at once', async () => {
+  const { id, token } = await makeToken();
+  assert.equal((await rpc({ authorization: `Bearer ${token}` })).status, 200);
+  const { cookie } = await login();
+  await req(`/api/tokens/${id}`, { method: 'DELETE', headers: { cookie } });
+  assert.equal((await rpc({ authorization: `Bearer ${token}` })).status, 401);
+  const u = await store.createUser('dee@example.com', await hashPassword(PW));
+  const c = await login('dee@example.com'), t2 = await (await req('/api/tokens', { body: { name: 'x' }, headers: { cookie: c.cookie } })).json();
+  await store.setDisabled(u.id, true);
+  assert.equal((await rpc({ authorization: `Bearer ${t2.token}` })).status, 401);
+});
+test('with a token, a real MCP client gets the file-free tools', async () => {
+  const { token } = await makeToken();
+  const client = new Client({ name: 'test', version: '0' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(base + '/mcp'), { requestInit: { headers: { authorization: `Bearer ${token}`, 'x-forwarded-for': fresh() } } }));
   const tools = (await client.listTools()).tools;
   assert.deepEqual(tools.map(t => t.name).sort(), ['check_code', 'create_diagram', 'export_diagram', 'read_diagram', 'syntax_reference']);
   for (const t of tools) assert.ok(!('path' in (t.inputSchema.properties ?? {})) && !('file' in (t.inputSchema.properties ?? {})), t.name);
-});
-test('returns results as text and images, writing nothing', async () => {
+  const CODE = 'A [icon: server] > B: hi\nG [color: green] {\n  C\n}\nB > C';
+  const call = async (name, args) => { const r = await client.callTool({ name, arguments: args }); return { err: !!r.isError, content: r.content }; };
   assert.match((await call('check_code', { code: CODE })).content[0].text, /3 nodes, 1 groups, 2 edges/);
   assert.match((await call('export_diagram', { code: CODE, format: 'svg', background: 'transparent' })).content[0].text, /^<svg/);
   const png = (await call('export_diagram', { code: CODE, format: 'png' })).content[0];
-  assert.equal(png.type, 'image'); assert.equal(png.mimeType, 'image/png');
-  assert.deepEqual([...Buffer.from(png.data, 'base64').subarray(1, 4)], [0x50, 0x4e, 0x47]);
+  assert.equal(png.type, 'image'); assert.deepEqual([...Buffer.from(png.data, 'base64').subarray(1, 4)], [0x50, 0x4e, 0x47]);
   const json = (await call('create_diagram', { code: CODE })).content[0].text;
   assert.equal(JSON.parse(json).source, CODE);
   assert.equal((await call('read_diagram', { json })).content[0].text, CODE);
-});
-test('rejects input over the limits with a message', async () => {
   const long = await call('check_code', { code: 'A > B\n'.repeat(5000) });
   assert.ok(long.err); assert.match(long.content[0].text, /20000/);
-  const many = Array.from({ length: 301 }, (_, i) => `N${i}`).join('\n');
-  const r = await call('check_code', { code: many });
-  assert.ok(r.err); assert.match(r.content[0].text, /limit here is 300/);
+  const many = await call('check_code', { code: Array.from({ length: 301 }, (_, i) => `N${i}`).join('\n') });
+  assert.ok(many.err); assert.match(many.content[0].text, /limit here is 300/);
   assert.ok((await call('export_diagram', { code: CODE, background: 'red' })).err);
+  await client.close();
 });
-test('only POST /mcp, no browsers, JSON only', async () => {
-  assert.equal((await fetch('http://127.0.0.1:18787/mcp')).status, 405);
-  assert.equal((await fetch('http://127.0.0.1:18787/nope')).status, 404);
-  assert.equal((await fetch('http://127.0.0.1:18787/healthz')).status, 200);
-  assert.equal((await post({}, { origin: 'https://evil.example' })).status, 403);
-  assert.equal((await post('x', { 'content-type': 'text/plain' })).status, 415);
-  assert.equal((await post('{not json')).status, 400);
-  assert.equal((await post('x'.repeat(200_000).replace(/^/, '"')+'"')).status, 413);
+test('only POST on /mcp, no browsers, JSON only, bounded bodies', async () => {
+  const { token } = await makeToken(), auth = { authorization: `Bearer ${token}` };
+  assert.equal((await req('/mcp', { method: 'GET', origin: null })).status, 405);
+  assert.equal((await req('/nope', { method: 'GET', origin: null })).status, 302); // signed out: even a missing page only says go to /login
+  assert.equal((await req('/healthz', { method: 'GET', origin: null })).status, 200);
+  assert.equal((await req('/mcp', { body: {}, origin: 'https://evil.example', headers: auth })).status, 403);
+  assert.equal((await req('/mcp', { body: 'x', origin: null, headers: { ...auth, 'content-type': 'text/plain' } })).status, 415);
+  assert.equal((await rpc(auth, fresh(), '{not json')).status, 400);
+  assert.equal((await rpc(auth, fresh(), '"' + 'x'.repeat(200_000) + '"')).status, 413);
 });
-test('limits each client address, and a different address is not affected', async () => {
-  const p = await start(18788, { RATE_BURST: '3', RATE_PER_MIN: '1' });
-  procs.push(p);
-  const ping = (ip) => post({ jsonrpc: '2.0', id: 1, method: 'ping' }, { 'x-forwarded-for': ip }, 18788);
-  const codes = [];
-  for (let i = 0; i < 5; i++) codes.push((await ping('203.0.113.9')).status);
-  assert.deepEqual(codes.slice(0, 3).every(c => c !== 429), true, codes);
-  assert.equal(codes[4], 429);
+test('limits each client address on /mcp, and a different address is not affected', async () => {
+  const lim = createApp({ store, publicOrigin: ORIGIN, secureCookies: false, burst: 3, perMin: 1 });
+  await new Promise(r => lim.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${lim.address().port}/mcp`;
+  const ping = from => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': from }, body: '{}' });
+  const codes = []; for (let i = 0; i < 5; i++) codes.push((await ping('203.0.113.9')).status);
+  assert.ok(codes.slice(0, 3).every(c => c !== 429), codes); assert.equal(codes[4], 429);
   assert.notEqual((await ping('203.0.113.10')).status, 429);
+  lim.close();
 });

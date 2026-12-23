@@ -4,10 +4,11 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "npm --prefix mcp run build --silent && vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "serve": "npm run build && npm --prefix mcp run build && STATIC_DIR=dist node mcp/dist/http.js"
   },
   "devDependencies": {
     "typescript": "^7.1.2",

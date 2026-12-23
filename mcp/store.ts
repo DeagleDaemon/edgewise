@@ -1,0 +1,154 @@
+import mysql, { type Pool, type ResultSetHeader, type RowDataPacket } from 'mysql2/promise';
+import { readFileSync } from 'node:fs';
+
+export interface User { id: number; email: string; passwordHash: string; disabled: boolean; createdAt: number }
+export interface TokenRow { id: number; name: string; createdAt: number; lastUsedAt: number | null }
+
+/** Everything the accounts need from a database. MySQL in production, memory in tests. Times are epoch milliseconds. */
+export interface Store {
+  migrate(): Promise<void>;
+  userByEmail(email: string): Promise<User | undefined>;
+  createUser(email: string, passwordHash: string): Promise<User | undefined>; // undefined when the email is taken
+  setPassword(userId: number, passwordHash: string): Promise<void>; // also signs the user out everywhere
+  setDisabled(userId: number, disabled: boolean): Promise<void>;
+  deleteUser(userId: number): Promise<void>; // with their sessions and tokens
+  listUsers(): Promise<User[]>;
+  createSession(hash: string, userId: number, expiresAt: number): Promise<void>;
+  sessionUser(hash: string): Promise<User | undefined>;
+  deleteSession(hash: string): Promise<void>;
+  createToken(userId: number, name: string, hash: string): Promise<number>;
+  listTokens(userId: number): Promise<TokenRow[]>;
+  revokeToken(userId: number, id: number): Promise<boolean>;
+  tokenUser(hash: string): Promise<User | undefined>;
+  close(): Promise<void>;
+}
+
+const MIGRATIONS: [string, string[]][] = [
+  ['001-accounts', [
+    `CREATE TABLE users (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      email VARCHAR(254) NOT NULL UNIQUE,
+      password_hash VARCHAR(255) NOT NULL,
+      disabled TINYINT(1) NOT NULL DEFAULT 0,
+      created_at BIGINT NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+    `CREATE TABLE sessions (
+      token_hash CHAR(64) PRIMARY KEY,
+      user_id INT NOT NULL,
+      expires_at BIGINT NOT NULL,
+      INDEX (user_id),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+    `CREATE TABLE access_tokens (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      user_id INT NOT NULL,
+      name VARCHAR(80) NOT NULL,
+      token_hash CHAR(64) NOT NULL UNIQUE,
+      created_at BIGINT NOT NULL,
+      last_used_at BIGINT NULL,
+      INDEX (user_id),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  ]],
+];
+
+const isLoopback = (h: string) => ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(h);
+
+/** Loopback connections (the database on this machine) need no TLS; anything else must use TLS, checked against DATABASE_CA when given. */
+export function connectionOptions(url: string): mysql.PoolOptions {
+  const host = new URL(url).hostname;
+  const base: mysql.PoolOptions = { uri: url, supportBigNumbers: true, bigNumberStrings: false, connectionLimit: 5 };
+  if (isLoopback(host)) return { ...base, allowPublicKeyRetrieval: true }; // nobody can sit between a process and its own machine
+  const ca = process.env.DATABASE_CA;
+  return { ...base, ssl: { minVersion: 'TLSv1.2', ...(ca ? { ca: readFileSync(ca) } : {}) } };
+}
+
+type Row = RowDataPacket & { id: number; email: string; password_hash: string; disabled: number; created_at: number };
+const user = (r: Row): User => ({ id: r.id, email: r.email, passwordHash: r.password_hash, disabled: !!r.disabled, createdAt: r.created_at });
+const U = 'u.id, u.email, u.password_hash, u.disabled, u.created_at';
+
+export function mysqlStore(url: string): Store {
+  const pool: Pool = mysql.createPool(connectionOptions(url));
+  const rows = async <T extends RowDataPacket>(sql: string, args: unknown[] = []) => (await pool.execute<T[]>(sql, args as never[]))[0];
+  return {
+    async migrate() {
+      await pool.query('CREATE TABLE IF NOT EXISTS schema_migrations (name VARCHAR(128) PRIMARY KEY, applied_at BIGINT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+      const done = new Set((await rows<RowDataPacket & { name: string }>('SELECT name FROM schema_migrations')).map(r => r.name));
+      for (const [name, statements] of MIGRATIONS) {
+        if (done.has(name)) continue;
+        for (const s of statements) await pool.query(s);
+        await pool.execute('INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)', [name, Date.now()]);
+      }
+    },
+    async userByEmail(email) { const r = (await rows<Row>(`SELECT ${U} FROM users u WHERE u.email = ?`, [email]))[0]; return r && user(r); },
+    async createUser(email, hash) {
+      try {
+        await pool.execute('INSERT INTO users (email, password_hash, created_at) VALUES (?, ?, ?)', [email, hash, Date.now()]);
+      } catch (e) { if ((e as { code?: string }).code === 'ER_DUP_ENTRY') return undefined; throw e; }
+      return (await this.userByEmail(email))!;
+    },
+    async setPassword(id, hash) {
+      await pool.execute('UPDATE users SET password_hash = ? WHERE id = ?', [hash, id]);
+      await pool.execute('DELETE FROM sessions WHERE user_id = ?', [id]);
+    },
+    async setDisabled(id, disabled) {
+      await pool.execute('UPDATE users SET disabled = ? WHERE id = ?', [disabled ? 1 : 0, id]);
+      if (disabled) await pool.execute('DELETE FROM sessions WHERE user_id = ?', [id]);
+    },
+    async deleteUser(id) { await pool.execute('DELETE FROM users WHERE id = ?', [id]); }, // sessions and tokens go with it (ON DELETE CASCADE)
+    async listUsers() { return (await rows<Row>(`SELECT ${U} FROM users u ORDER BY u.id`)).map(user); },
+    async createSession(hash, userId, expiresAt) {
+      await pool.execute('DELETE FROM sessions WHERE expires_at < ?', [Date.now()]); // housekeeping, so expired rows do not pile up
+      await pool.execute('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)', [hash, userId, expiresAt]);
+    },
+    async sessionUser(hash) {
+      const r = (await rows<Row>(`SELECT ${U} FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled = 0`, [hash, Date.now()]))[0];
+      return r && user(r);
+    },
+    async deleteSession(hash) { await pool.execute('DELETE FROM sessions WHERE token_hash = ?', [hash]); },
+    async createToken(userId, name, hash) {
+      const [r] = await pool.execute<ResultSetHeader>('INSERT INTO access_tokens (user_id, name, token_hash, created_at) VALUES (?, ?, ?, ?)', [userId, name, hash, Date.now()]);
+      return r.insertId;
+    },
+    async listTokens(userId) {
+      return (await rows<RowDataPacket & { id: number; name: string; created_at: number; last_used_at: number | null }>('SELECT id, name, created_at, last_used_at FROM access_tokens WHERE user_id = ? ORDER BY id', [userId]))
+        .map(r => ({ id: r.id, name: r.name, createdAt: r.created_at, lastUsedAt: r.last_used_at }));
+    },
+    async revokeToken(userId, id) { return (await pool.execute<ResultSetHeader>('DELETE FROM access_tokens WHERE id = ? AND user_id = ?', [id, userId]))[0].affectedRows > 0; },
+    async tokenUser(hash) {
+      const r = (await rows<Row & { tid: number }>(`SELECT ${U}, t.id AS tid FROM access_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ? AND u.disabled = 0`, [hash]))[0];
+      if (!r) return undefined;
+      void pool.execute('UPDATE access_tokens SET last_used_at = ? WHERE id = ?', [Date.now(), r.tid]).catch(() => {});
+      return user(r);
+    },
+    close: () => pool.end(),
+  };
+}
+
+export function memoryStore(): Store {
+  let nextUser = 1, nextToken = 1;
+  const users = new Map<number, User>(), sessions = new Map<string, { userId: number; expiresAt: number }>();
+  const tokens = new Map<number, { userId: number; name: string; hash: string; createdAt: number; lastUsedAt: number | null }>();
+  const live = (id: number) => { const u = users.get(id); return u && !u.disabled ? u : undefined; };
+  return {
+    async migrate() {},
+    async userByEmail(email) { return [...users.values()].find(u => u.email === email); },
+    async createUser(email, passwordHash) {
+      if ([...users.values()].some(u => u.email === email)) return undefined;
+      const u = { id: nextUser++, email, passwordHash, disabled: false, createdAt: Date.now() };
+      users.set(u.id, u); return u;
+    },
+    async setPassword(id, hash) { users.get(id)!.passwordHash = hash; for (const [k, s] of sessions) if (s.userId === id) sessions.delete(k); },
+    async setDisabled(id, disabled) { users.get(id)!.disabled = disabled; if (disabled) for (const [k, s] of sessions) if (s.userId === id) sessions.delete(k); },
+    async deleteUser(id) { users.delete(id); for (const [k, s] of sessions) if (s.userId === id) sessions.delete(k); for (const [k, x] of tokens) if (x.userId === id) tokens.delete(k); },
+    async listUsers() { return [...users.values()]; },
+    async createSession(hash, userId, expiresAt) { sessions.set(hash, { userId, expiresAt }); },
+    async sessionUser(hash) { const s = sessions.get(hash); return s && s.expiresAt > Date.now() ? live(s.userId) : undefined; },
+    async deleteSession(hash) { sessions.delete(hash); },
+    async createToken(userId, name, hash) { const id = nextToken++; tokens.set(id, { userId, name, hash, createdAt: Date.now(), lastUsedAt: null }); return id; },
+    async listTokens(userId) { return [...tokens].filter(([, t]) => t.userId === userId).map(([id, t]) => ({ id, name: t.name, createdAt: t.createdAt, lastUsedAt: t.lastUsedAt })); },
+    async revokeToken(userId, id) { return tokens.get(id)?.userId === userId && tokens.delete(id); },
+    async tokenUser(hash) { const t = [...tokens.values()].find(x => x.hash === hash); if (!t) return undefined; t.lastUsedAt = Date.now(); return live(t.userId); },
+    async close() {},
+  };
+}

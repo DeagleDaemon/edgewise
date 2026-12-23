@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# One-time setup of Edgewise on the existing Amazon Linux 2023 instance that already runs Caddy for other sites.
-# Edgewise is a static site: Caddy serves the built files from /var/www/edgewise/current. The one process is the MCP server
-# (mcp/), a small Node service on 127.0.0.1:8787 that Caddy proxies at /mcp; no database and no port to open. Safe to run again. Run on the server, with DOMAIN's A record pointing at the Elastic IP:
+# One-time setup of Edgewise on the existing Amazon Linux 2023 instance that already runs Caddy and MySQL for other sites.
+# The Edgewise service (mcp/, a small Node service on 127.0.0.1:8787) is the whole application: it signs people in, serves the
+# built files from /var/www/edgewise/current to signed-in browsers only, and answers the MCP endpoint at /mcp. Accounts are in
+# a MySQL database of its own. Caddy only adds HTTPS and passes every request to it. No port to open. Safe to run again.
+# Order for the first time accounts are introduced: run deploy/deploy.sh first (it builds the service), then this. Run on the server, with DOMAIN's A record pointing at the Elastic IP:
 #   sudo DOMAIN=edgewise.nulldev.co.za ./setup-server.sh
 # Until DOMAIN resolves to this server the Caddy site is not enabled (Caddy would only fail to get a certificate and retry);
 # add the DNS record and run this again.
@@ -11,6 +13,7 @@ DOMAIN="${DOMAIN:-edgewise.nulldev.co.za}"
 REPO_URL="${REPO_URL:-https://github.com/DeagleDaemon/edgewise.git}"
 [ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
 command -v caddy >/dev/null || { echo "Caddy is not installed: install it first (Edgewise only adds a site to an existing Caddy)." >&2; exit 1; }
+command -v mysql >/dev/null && systemctl is-active --quiet mysqld || { echo "MySQL is not running here: Edgewise keeps its accounts in the MySQL that the payments app set up." >&2; exit 1; }
 command -v git >/dev/null || dnf install -y git
 if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
   echo "Node 20 or newer is needed to build." >&2; exit 1
@@ -20,19 +23,38 @@ id edgewise >/dev/null 2>&1 || useradd -m edgewise
 [ -d /home/edgewise/app/.git ] || sudo -u edgewise git clone "$REPO_URL" /home/edgewise/app
 mkdir -p /var/www/edgewise/releases && chown -R edgewise:edgewise /var/www/edgewise && chmod 755 /var/www /var/www/edgewise
 
+# Accounts live in a database and user of their own, made the way the payments app's are. The URL stays in /root/edgewise-db-url
+# and in the service's settings file, readable by root and the edgewise user only, and never printed.
+secret() { echo "$(openssl rand -hex 24)Q-x"; }
+if [ ! -f /root/edgewise-db-url ]; then
+  pass=$(secret)
+  mysql --defaults-file=/root/.my.cnf -e "CREATE DATABASE IF NOT EXISTS edgewise CHARACTER SET utf8mb4;
+    CREATE USER IF NOT EXISTS 'edgewise'@'localhost' IDENTIFIED BY '$pass';
+    ALTER USER 'edgewise'@'localhost' IDENTIFIED BY '$pass';
+    GRANT ALL ON edgewise.* TO 'edgewise'@'localhost';"
+  (umask 077 && echo "mysql://edgewise:$pass@127.0.0.1:3306/edgewise" > /root/edgewise-db-url)
+fi
+mkdir -p /etc/edgewise && chown root:edgewise /etc/edgewise && chmod 750 /etc/edgewise
+if [ ! -f /etc/edgewise/env ]; then
+  (umask 027 && printf 'DATABASE_URL=%s\nPUBLIC_ORIGIN=https://%s\n' "$(cat /root/edgewise-db-url)" "$DOMAIN" > /etc/edgewise/env)
+  chown root:edgewise /etc/edgewise/env && chmod 640 /etc/edgewise/env
+fi
+
 # The MCP server runs as the unprivileged edgewise user with a memory cap, on loopback only (Caddy is the only way in).
 # PNG export needs fonts on the server, so install one.
 dnf install -y dejavu-sans-fonts dejavu-sans-mono-fonts >/dev/null
 cat > /etc/systemd/system/edgewise-mcp.service <<EOT
 [Unit]
 Description=Edgewise MCP server
-After=network.target
+After=network.target mysqld.service
+Wants=mysqld.service
 
 [Service]
 User=edgewise
+EnvironmentFile=/etc/edgewise/env
 WorkingDirectory=/home/edgewise/app/mcp
 ExecStart=$(command -v node) dist/http.js
-Environment=NODE_ENV=production PORT=8787 HOST=127.0.0.1
+Environment=NODE_ENV=production PORT=8787 HOST=127.0.0.1 STATIC_DIR=/var/www/edgewise/current
 Environment="EDGEWISE_FONT=DejaVu Sans" "EDGEWISE_MONO_FONT=DejaVu Sans Mono"
 Restart=on-failure
 RestartSec=2
@@ -55,25 +77,10 @@ mkdir -p /etc/caddy/sites
 cat > /etc/caddy/sites/edgewise.caddy.new <<EOT
 $DOMAIN {
 	encode gzip
-	header {
-		X-Content-Type-Options nosniff
-		Referrer-Policy strict-origin-when-cross-origin
-		X-Frame-Options DENY
+	request_body {
+		max_size 128KB
 	}
-	handle /mcp {
-		request_body {
-			max_size 128KB
-		}
-		reverse_proxy 127.0.0.1:8787
-	}
-	handle {
-		root * /var/www/edgewise/current
-		@assets path /assets/*
-		header @assets Cache-Control "public, max-age=31536000, immutable"
-		@page not path /assets/*
-		header @page Cache-Control "no-cache"
-		file_server
-	}
+	reverse_proxy 127.0.0.1:8787
 }
 EOT
 
