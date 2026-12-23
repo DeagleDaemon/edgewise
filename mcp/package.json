@@ -5,12 +5,13 @@
   "type": "module",
   "description": "MCP server: make and export Edgewise diagrams from diagram code",
   "scripts": {
-    "build": "esbuild server.ts http.ts --bundle --platform=node --format=esm --packages=external --outdir=dist",
+    "build": "esbuild server.ts http.ts admin.ts app.ts store.ts auth.ts --bundle --platform=node --format=esm --packages=external --outdir=dist",
     "test": "node --test test/"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
     "@resvg/resvg-js": "^2.6.2",
+    "mysql2": "^3.27.0",
     "zod": "^3.25.0"
   },
   "devDependencies": {

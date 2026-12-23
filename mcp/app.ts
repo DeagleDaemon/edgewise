@@ -1,0 +1,199 @@
+// The public server: accounts, sign-in and the MCP endpoint, behind a reverse proxy that adds TLS.
+//   /api/login, /api/logout, /api/me, /api/password, /api/tokens   sign in with a session cookie
+//   /api/auth                                                       the proxy asks this before serving any page of the app
+//   /mcp                                                            Streamable HTTP, needs an access token (Authorization: Bearer ...)
+// Stateless and file-free. Diagram code, passwords and tokens are never logged.
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { checkPassword, hashPassword, newSecret, normalizeEmail, passwordProblem, sha256 } from './auth';
+import type { Store, User } from './store';
+import { buildServer } from './tools';
+
+export interface AppOptions {
+  store: Store;
+  /** The site's own origin, for example https://edgewise.example. Requests that change things must come from it. */
+  publicOrigin: string;
+  secureCookies?: boolean;
+  burst?: number; perMin?: number; allPerMin?: number; // request limits per client address, then across everyone
+}
+
+const MAX_BODY = 100_000, MAX_API_BODY = 10_000, MAX_BUSY = 4, SESSION_MS = 14 * 86_400_000, MAX_TOKENS = 10;
+const COOKIE = 'ew_session';
+
+interface Bucket { n: number; t: number }
+function take(b: Bucket, burst: number, perMin: number): boolean {
+  const now = Date.now();
+  b.n = Math.min(burst, b.n + ((now - b.t) / 60_000) * perMin); b.t = now;
+  if (b.n < 1) return false;
+  b.n -= 1; return true;
+}
+
+export function createApp(o: AppOptions): Server {
+  const { store } = o;
+  const BURST = o.burst ?? 20, PER_MIN = o.perMin ?? 60, ALL = o.allPerMin ?? 600;
+  const buckets = new Map<string, Bucket>(), everyone: Bucket = { n: ALL, t: Date.now() };
+  const fails = new Map<string, { n: number; until: number }>(); // failed sign-ins by address and by email
+  const sessionCache = new Map<string, { user: User; until: number }>();
+  let busy = 0, hashing = 0;
+  const sweep = setInterval(() => {
+    const old = Date.now() - 600_000, now = Date.now();
+    for (const [k, b] of buckets) if (b.t < old) buckets.delete(k);
+    for (const [k, f] of fails) if (f.until < now) fails.delete(k);
+    for (const [k, s] of sessionCache) if (s.until < now) sessionCache.delete(k);
+  }, 60_000);
+  sweep.unref();
+
+  const limited = (key: string) => {
+    let b = buckets.get(key);
+    if (!b) buckets.set(key, (b = { n: BURST, t: Date.now() }));
+    return !take(b, BURST, PER_MIN);
+  };
+  // The proxy sets X-Forwarded-For to the real address and nothing else can reach this port, so its first entry is trusted.
+  const clientIp = (req: IncomingMessage) => String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim();
+
+  const send = (res: ServerResponse, code: number, body: unknown, headers: Record<string, string | number | string[]> = {}) =>
+    res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers }).end(JSON.stringify(body));
+  const fail = (res: ServerResponse, code: number, error: string, headers?: Record<string, string | number | string[]>) => send(res, code, { error }, headers);
+  const rpcError = (res: ServerResponse, code: number, message: string, headers?: Record<string, string | number | string[]>) =>
+    send(res, code, { jsonrpc: '2.0', error: { code: -32000, message }, id: null }, headers);
+
+  function readBody(req: IncomingMessage, max: number): Promise<unknown> {
+    return new Promise((ok, no) => {
+      let size = 0, over = false; const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => { size += c.length; if (size > max) { if (!over) { over = true; no(Object.assign(new Error('too big'), { status: 413 })); } } else chunks.push(c); });
+      req.on('end', () => { if (over) return; try { ok(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { no(Object.assign(new Error('bad json'), { status: 400 })); } });
+      req.on('error', no);
+    });
+  }
+
+  const cookieOf = (req: IncomingMessage) => /(?:^|;\s*)ew_session=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1];
+  const setCookie = (value: string, maxAge: number) =>
+    `${COOKIE}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${o.secureCookies === false ? '' : '; Secure'}`;
+  async function sessionUser(req: IncomingMessage): Promise<{ user: User; hash: string } | undefined> {
+    const token = cookieOf(req);
+    if (!token) return undefined;
+    const hash = sha256(token), hit = sessionCache.get(hash);
+    if (hit && hit.until > Date.now()) return { user: hit.user, hash };
+    const user = await store.sessionUser(hash);
+    if (!user) return undefined;
+    sessionCache.set(hash, { user, until: Date.now() + 30_000 }); // a disabled account stays signed in for at most this long
+    return { user, hash };
+  }
+
+  /** Requests from a page must come from the site itself, so another site cannot make a signed-in browser change things. */
+  const sameOrigin = (req: IncomingMessage) => req.headers.origin === o.publicOrigin;
+
+  async function api(req: IncomingMessage, res: ServerResponse, path: string) {
+    const method = req.method ?? 'GET';
+    if (path === '/api/auth') { // the proxy's question before it serves a page
+      const s = await sessionUser(req);
+      return s ? res.writeHead(200, { 'cache-control': 'no-store' }).end() : res.writeHead(302, { location: '/login', 'cache-control': 'no-store' }).end();
+    }
+    if (method !== 'GET' && !sameOrigin(req)) return fail(res, 403, 'This request did not come from the site.');
+    const hasBody = method === 'POST';
+    if (hasBody && !String(req.headers['content-type'] ?? '').startsWith('application/json')) return fail(res, 415, 'Send JSON.');
+    const body = !hasBody ? {} : ((await readBody(req, MAX_API_BODY)) as Record<string, unknown>);
+    if (typeof body !== 'object' || body === null) return fail(res, 400, 'The request is not valid.');
+
+    if (path === '/api/login' && method === 'POST') {
+      const ip = clientIp(req), email = normalizeEmail(body.email), password = body.password;
+      if (!email || typeof password !== 'string' || password.length > 1000) return fail(res, 400, 'Enter your email and password.');
+      const now = Date.now(), byIp = fails.get('ip:' + ip), byEmail = fails.get('em:' + email);
+      if ((byIp && byIp.n >= 10 && byIp.until > now) || (byEmail && byEmail.n >= 5 && byEmail.until > now))
+        return fail(res, 429, 'Too many tries. Wait 15 minutes and try again.', { 'retry-after': 900 });
+      if (hashing >= 2) return fail(res, 503, 'The server is busy. Try again in a moment.', { 'retry-after': 2 });
+      hashing++;
+      let user: User | undefined, ok = false;
+      try { user = await store.userByEmail(email); ok = (await checkPassword(password, user?.passwordHash)) && !!user && !user.disabled; } finally { hashing--; }
+      if (!ok || !user) {
+        for (const k of ['ip:' + ip, 'em:' + email]) { const f = fails.get(k); fails.set(k, { n: (f && f.until > now ? f.n : 0) + 1, until: now + 900_000 }); }
+        return fail(res, 401, 'The email or password is not right.');
+      }
+      fails.delete('em:' + email);
+      const token = newSecret('');
+      await store.createSession(sha256(token), user.id, now + SESSION_MS);
+      return send(res, 200, { email: user.email }, { 'set-cookie': setCookie(token, SESSION_MS / 1000) });
+    }
+
+    const s = await sessionUser(req);
+    if (!s) return fail(res, 401, 'Sign in first.');
+    const { user, hash } = s;
+
+    if (path === '/api/logout' && method === 'POST') {
+      sessionCache.delete(hash); await store.deleteSession(hash);
+      return send(res, 200, { ok: true }, { 'set-cookie': setCookie('', 0) });
+    }
+    if (path === '/api/me' && method === 'GET') return send(res, 200, { email: user.email });
+    if (path === '/api/password' && method === 'POST') {
+      const { current, next } = body;
+      if (typeof current !== 'string' || typeof next !== 'string') return fail(res, 400, 'Enter your current and new password.');
+      const problem = passwordProblem(next, user.email);
+      if (problem) return fail(res, 400, problem);
+      if (hashing >= 2) return fail(res, 503, 'The server is busy. Try again in a moment.', { 'retry-after': 2 });
+      hashing++;
+      try {
+        if (!(await checkPassword(current, user.passwordHash))) return fail(res, 401, 'The current password is not right.');
+        await store.setPassword(user.id, await hashPassword(next)); // signs this browser out too, so it asks for the new password
+      } finally { hashing--; }
+      sessionCache.clear();
+      return send(res, 200, { ok: true }, { 'set-cookie': setCookie('', 0) });
+    }
+    if (path === '/api/tokens' && method === 'GET') return send(res, 200, { tokens: await store.listTokens(user.id) });
+    if (path === '/api/tokens' && method === 'POST') {
+      const name = typeof body.name === 'string' ? body.name.trim() : '';
+      if (!name || name.length > 80) return fail(res, 400, 'Give the token a name of up to 80 characters.');
+      if ((await store.listTokens(user.id)).length >= MAX_TOKENS) return fail(res, 400, `You can have ${MAX_TOKENS} tokens. Revoke one first.`);
+      const token = newSecret('ew_pat_');
+      const id = await store.createToken(user.id, name, sha256(token));
+      return send(res, 201, { id, name, token }); // the only time the token is shown
+    }
+    const m = /^\/api\/tokens\/(\d{1,10})$/.exec(path);
+    if (m && method === 'DELETE') return (await store.revokeToken(user.id, Number(m[1]))) ? send(res, 200, { ok: true }) : fail(res, 404, 'There is no such token.');
+    return fail(res, 404, 'Not found.');
+  }
+
+  async function mcp(req: IncomingMessage, res: ServerResponse) {
+    if (req.method !== 'POST') return rpcError(res, 405, 'Method not allowed. This server is stateless: send JSON-RPC with POST.', { allow: 'POST' });
+    if (req.headers.origin) return rpcError(res, 403, 'Browsers are not allowed to call this server.'); // DNS rebinding guard; MCP clients send no Origin
+    if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) return rpcError(res, 415, 'Send Content-Type: application/json.');
+    if (limited('ip:' + clientIp(req)) || !take(everyone, ALL, ALL)) return rpcError(res, 429, 'Too many requests. Wait a little and try again.', { 'retry-after': 5 });
+    const bearer = /^Bearer (ew_pat_[\w-]{20,100})$/.exec(String(req.headers.authorization ?? ''))?.[1];
+    const user = bearer ? await store.tokenUser(sha256(bearer)) : undefined;
+    if (!user) return rpcError(res, 401, 'Sign in required. Create an access token in Edgewise (Account) and send it as Authorization: Bearer <token>.', { 'www-authenticate': 'Bearer realm="edgewise"' });
+    if (limited('user:' + user.id)) return rpcError(res, 429, 'Too many requests. Wait a little and try again.', { 'retry-after': 5 });
+    if (busy >= MAX_BUSY) return rpcError(res, 503, 'The server is busy. Try again in a moment.', { 'retry-after': 2 });
+    busy++;
+    try {
+      const body = await readBody(req, MAX_BODY);
+      const server = buildServer('remote');
+      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+      res.on('close', () => { void transport.close(); void server.close(); });
+      await server.connect(transport);
+      await transport.handleRequest(req, res, body);
+    } finally { busy--; }
+  }
+
+  const http = createServer(async (req, res) => {
+    try {
+      const path = (req.url ?? '').split('?')[0];
+      if (path === '/healthz') return send(res, 200, { ok: true });
+      if (path === '/mcp') return await mcp(req, res);
+      if (path.startsWith('/api/')) {
+        if (limited('ip:' + clientIp(req)) && path !== '/api/auth') return fail(res, 429, 'Too many requests. Wait a little and try again.', { 'retry-after': 5 });
+        return await api(req, res, path);
+      }
+      return send(res, 404, { error: 'Not found' });
+    } catch (e) {
+      const status = (e as { status?: number }).status ?? 500;
+      const message = status === 413 ? 'The request is too large.' : status === 400 ? 'The request is not valid JSON.' : 'Something went wrong.';
+      if (!res.headersSent) {
+        if ((req.url ?? '').startsWith('/mcp')) rpcError(res, status, message, status === 413 ? { connection: 'close' } : undefined); else fail(res, status, message, status === 413 ? { connection: 'close' } : undefined);
+      }
+      if (status === 413) res.once('finish', () => req.destroy()); // stop reading the rest of an oversized body once the answer is out
+      if (status === 500) console.error('request failed:', (e as Error).message);
+    }
+  });
+  http.requestTimeout = 30_000; http.headersTimeout = 10_000;
+  http.on('close', () => clearInterval(sweep));
+  return http;
+}

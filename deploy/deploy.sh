@@ -26,7 +26,9 @@ release=$(sudo -u edgewise env REF="$REF" bash -c '
 sudo -u edgewise ln -sfn "$release" /var/www/edgewise/current.new
 sudo -u edgewise mv -T /var/www/edgewise/current.new /var/www/edgewise/current
 # The MCP server runs from the checkout, so it picks up the new build on restart (older refs have no mcp folder).
-if sudo -u edgewise test -f /home/edgewise/app/mcp/dist/http.js && systemctl cat edgewise-mcp >/dev/null 2>&1; then
+if ! sudo test -f /etc/edgewise/env; then
+  echo "Accounts are not set up on this server yet: run deploy/setup-server.sh now. (The service stays down until then; the site is unchanged.)" >&2
+elif sudo -u edgewise test -f /home/edgewise/app/mcp/dist/http.js && systemctl cat edgewise-mcp >/dev/null 2>&1; then
   sudo systemctl restart edgewise-mcp
   sleep 1
   mcp=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 http://127.0.0.1:8787/healthz || true)
@@ -39,8 +41,8 @@ fi
 sudo -u edgewise bash -c 'ls -1dt /var/www/edgewise/releases/* | tail -n +4 | xargs -r rm -rf --'
 test -f /var/www/edgewise/current/index.html && echo "Live: $release"
 # Asked from the server, so a stale DNS cache on your machine cannot give a false alarm.
-code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "https://$DOMAIN/" || true)
-echo "GET https://$DOMAIN/ : $code"
+code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 15 "https://$DOMAIN/login" || true)
+echo "GET https://$DOMAIN/login : $code"
 [ "$code" = 200 ] || { echo "Not answering: check the DNS record and that setup-server.sh switched the site on." >&2; exit 1; }
 REMOTE
 echo "Deployed $ref."
