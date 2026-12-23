@@ -1,5 +1,6 @@
 // The whole application: accounts, sign-in, the MCP endpoint and the app's own files, behind a reverse proxy that only adds TLS.
 //   /api/login, /api/logout, /api/me, /api/password, /api/tokens   sign in with a session cookie
+//   /api/diagrams[/id]                                              the signed-in person's stored diagrams (own only)
 //   /mcp                                                            Streamable HTTP, needs an access token (Authorization: Bearer ...)
 //   everything else                                                 the built app, served only to a signed-in browser (/login is the one public page)
 // The MCP tools are file-free. Diagram code, passwords and tokens are never logged.
@@ -21,7 +22,7 @@ export interface AppOptions {
   burst?: number; perMin?: number; allPerMin?: number; // request limits per client address, then across everyone
 }
 
-const MAX_BODY = 100_000, MAX_API_BODY = 10_000, MAX_BUSY = 4, SESSION_MS = 14 * 86_400_000, MAX_TOKENS = 10;
+const MAX_BODY = 100_000, MAX_API_BODY = 10_000, MAX_DIAGRAM = 1_000_000, MAX_DIAGRAMS = 200, MAX_BUSY = 4, SESSION_MS = 14 * 86_400_000, MAX_TOKENS = 10;
 const COOKIE = 'ew_session';
 const ACTIVITY = ['open_file', 'save_file', 'export_svg', 'export_png', 'generate_code'];
 
@@ -75,6 +76,15 @@ export function createApp(o: AppOptions): Server {
     });
   }
 
+  /** A stored diagram is the saved file. The browser checks every part when it opens one, so here it only has to be the right shape and size. */
+  function diagramBody(b: Record<string, unknown>): { name: string; data: string } | { error: string } {
+    const name = typeof b.name === 'string' ? b.name.trim() : '';
+    if (!name || name.length > 120) return { error: 'Give the diagram a name of up to 120 characters.' };
+    const d = b.doc as Record<string, unknown> | undefined;
+    if (typeof d !== 'object' || d === null || d.version !== 1 || !Array.isArray(d.shapes) || !Array.isArray(d.connectors) || typeof d.grid !== 'object') return { error: 'That is not an Edgewise diagram.' };
+    return { name, data: JSON.stringify(d) };
+  }
+
   const cookieOf = (req: IncomingMessage) => /(?:^|;\s*)ew_session=([\w-]+)/.exec(req.headers.cookie ?? '')?.[1];
   const setCookie = (value: string, maxAge: number) =>
     `${COOKIE}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${o.secureCookies === false ? '' : '; Secure'}`;
@@ -97,9 +107,9 @@ export function createApp(o: AppOptions): Server {
   async function api(req: IncomingMessage, res: ServerResponse, path: string) {
     const method = req.method ?? 'GET';
     if (method !== 'GET' && !sameOrigin(req)) return fail(res, 403, 'This request did not come from the site.');
-    const hasBody = method === 'POST';
+    const hasBody = method === 'POST' || method === 'PUT';
     if (hasBody && !String(req.headers['content-type'] ?? '').startsWith('application/json')) return fail(res, 415, 'Send JSON.');
-    const body = !hasBody ? {} : ((await readBody(req, MAX_API_BODY)) as Record<string, unknown>);
+    const body = !hasBody ? {} : ((await readBody(req, path.startsWith('/api/diagrams') ? MAX_DIAGRAM : MAX_API_BODY)) as Record<string, unknown>);
     if (typeof body !== 'object' || body === null) return fail(res, 400, 'The request is not valid.');
 
     if (path === '/api/login' && method === 'POST') {
@@ -175,6 +185,37 @@ export function createApp(o: AppOptions): Server {
       const rows = await store.auditList({ email, since: Date.now() - days * 86_400_000, limit: 500 });
       await audit(req, { user, action: 'audit_viewed', detail: `${days} days${email ? ', one account' : ''}` });
       return send(res, 200, { rows });
+    }
+    if (path === '/api/diagrams' && method === 'GET') return send(res, 200, { diagrams: await store.diagramList(user.id) });
+    if (path === '/api/diagrams' && method === 'POST') {
+      const d = diagramBody(body);
+      if ('error' in d) return fail(res, 400, d.error);
+      if ((await store.diagramList(user.id)).length >= MAX_DIAGRAMS) return fail(res, 400, `You can store ${MAX_DIAGRAMS} diagrams. Delete one first.`);
+      const id = await store.diagramCreate(user.id, d.name, d.data);
+      await audit(req, { user, action: 'diagram_created', detail: `id ${id}` });
+      return send(res, 201, { id });
+    }
+    const dm = /^\/api\/diagrams\/(\d{1,10})$/.exec(path);
+    if (dm) {
+      const id = Number(dm[1]);
+      if (method === 'GET') {
+        const d = await store.diagramGet(user.id, id);
+        if (!d) return fail(res, 404, 'There is no such diagram.');
+        await audit(req, { user, action: 'diagram_opened', detail: `id ${id}` });
+        return send(res, 200, { id, name: d.name, doc: JSON.parse(d.data), createdAt: d.createdAt, updatedAt: d.updatedAt });
+      }
+      if (method === 'PUT') {
+        const d = diagramBody(body);
+        if ('error' in d) return fail(res, 400, d.error);
+        if (!(await store.diagramUpdate(user.id, id, d.name, d.data))) return fail(res, 404, 'There is no such diagram.');
+        await audit(req, { user, action: 'diagram_updated', detail: `id ${id}` });
+        return send(res, 200, { ok: true });
+      }
+      if (method === 'DELETE') {
+        if (!(await store.diagramDelete(user.id, id))) return fail(res, 404, 'There is no such diagram.');
+        await audit(req, { user, action: 'diagram_deleted', detail: `id ${id}` });
+        return send(res, 200, { ok: true });
+      }
     }
     if (path === '/api/activity' && method === 'POST') { // what the app did in this browser: only these labels are accepted, never content
       const a = typeof body.action === 'string' ? body.action : '';

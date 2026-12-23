@@ -5,6 +5,7 @@ import { parseDoc, serialize } from './file';
 import { initCodePane } from './codepane';
 import { initAccount, reportActivity } from './account';
 import { initAudit } from './audit';
+import { storeDiagram } from './diagrams';
 import { History } from './history';
 import { connectorD, endPoint, labelPoint, render, routePoints } from './render';
 import { CATEGORIES, containerCategory, containerColors, newConnector, newShape, orderShapes, type Category } from './defaults';
@@ -49,10 +50,13 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
 
   // ---- history (view, selection and the snap toggle are not part of it) ----
   const snapshot = () => JSON.stringify({ shapes: doc.shapes, connectors: doc.connectors, source: doc.source });
-  const hist = new History(snapshot());
+  let hist = new History(snapshot());
+  let currentId: number | null = null, dirty = false; // the stored diagram being edited, and whether the canvas or name changed since it was opened or saved
+  const nameInput = document.querySelector<HTMLInputElement>('#diagram-name')!;
+  nameInput.oninput = () => { dirty = true; };
   const undoBtn = document.querySelector<HTMLButtonElement>('#undo')!, redoBtn = document.querySelector<HTMLButtonElement>('#redo')!;
   function syncHistory() { undoBtn.disabled = !hist.canUndo; redoBtn.disabled = !hist.canRedo; }
-  function commit() { if (hist.commit(snapshot())) syncHistory(); }
+  function commit() { if (hist.commit(snapshot())) { dirty = true; syncHistory(); } }
   function restore(s: string | null) {
     if (s === null) return;
     delete doc.source;
@@ -98,9 +102,27 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
     a.href = url; a.download = name; a.click();
     setTimeout(() => URL.revokeObjectURL(url));
   }
-  function save() {
+  async function save() {
+    const name = nameInput.value.trim() || 'Untitled diagram';
+    nameInput.value = name;
+    const r = await storeDiagram(currentId, name, doc);
+    if (!r.ok) { setStatus(`Couldn't save. ${r.error}`, true); return; }
+    currentId = r.data.id; dirty = false;
+    setStatus('Saved to your account.');
+  }
+  function exportJson() {
     download(new Blob([serialize(doc)], { type: 'application/json' }), 'edgewise-diagram.json');
-    setStatus('Saved.'); reportActivity('save_file');
+    setStatus('Exported JSON.'); reportActivity('save_file');
+  }
+  /** Replace the canvas with a diagram from the account, as a fresh start: its own history, nothing unsaved. */
+  function load(d: Doc, id: number | null, name: string) {
+    doc.grid = d.grid; doc.shapes = d.shapes; doc.connectors = d.connectors;
+    if (d.source !== undefined) doc.source = d.source; else delete doc.source;
+    snapBox.checked = doc.grid.snap;
+    resetView(); panelKey = '\0'; draw();
+    hist = new History(snapshot()); syncHistory();
+    codePane?.sync(true);
+    currentId = id; nameInput.value = name; dirty = false;
   }
   const background = () => document.querySelector<HTMLSelectElement>('#bg')!.value || null; // empty value is transparent
   function exportSvg() {
@@ -129,6 +151,7 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
   document.addEventListener('pointerdown', e => { if (!exportMenu.hidden && !(e.target as Node).parentElement?.closest('.menu')) setMenu(false); });
   document.querySelector<HTMLButtonElement>('#export-svg')!.onclick = () => { setMenu(false, true); exportSvg(); };
   document.querySelector<HTMLButtonElement>('#export-png')!.onclick = () => { setMenu(false, true); void exportPng(); };
+  document.querySelector<HTMLButtonElement>('#export-json')!.onclick = () => { setMenu(false, true); exportJson(); };
   function resetView() {
     sel.clear(); selConn = null; hover = null;
     view.k = 1;
@@ -145,9 +168,10 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
     resetView();
     changed(); // one history step, so Ctrl+Z brings back what was open before
     codePane?.sync(true);
+    currentId = null; nameInput.value = f.name.replace(/\.json$/i, '').slice(0, 120); dirty = true; // a file is a new diagram until it is saved to the account
     setStatus('Opened.'); reportActivity('open_file');
   }
-  document.querySelector<HTMLButtonElement>('#save')!.onclick = save;
+  document.querySelector<HTMLButtonElement>('#save')!.onclick = () => void save();
   document.querySelector<HTMLButtonElement>('#open')!.onclick = () => fileInput.click();
   fileInput.onchange = () => { const f = fileInput.files?.[0]; if (f) void openFile(f); fileInput.value = ''; };
 
@@ -162,7 +186,7 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
     sel = new Set(p.shapes.map(s => s.id)); selConn = null;
     changed();
   }
-  const typing = () => !!document.activeElement?.closest('input, textarea, select'); // leave the browser's own copy/paste alone there
+  const typing = () => document.body.classList.contains('dash') || !!document.activeElement?.closest('input, textarea, select'); // leave the browser's own copy/paste alone there
   for (const kind of ['copy', 'cut'] as const) {
     window.addEventListener(kind, e => {
       const text = typing() ? null : buildClip(doc, sel);
@@ -557,13 +581,15 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
     draw();
   }, { passive: false });
 
+  const onDashboard = () => document.body.classList.contains('dash'); // the canvas is hidden behind it, so it must not react
   window.addEventListener('keydown', e => {
     if ((e.metaKey || e.ctrlKey) && (e.key.toLowerCase() === 's' || e.key.toLowerCase() === 'o')) {
       e.preventDefault();
-      if (e.key.toLowerCase() === 's') save(); else fileInput.click();
+      if (onDashboard()) return;
+      if (e.key.toLowerCase() === 's') void save(); else fileInput.click();
       return;
     }
-    if ((e.target as Element).closest('input, textarea, select')) return;
+    if (onDashboard() || (e.target as Element).closest('input, textarea, select')) return;
     if (e.code === 'Space') { space = true; svg.style.cursor = 'grab'; e.preventDefault(); return; }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'g') { e.preventDefault(); if (e.shiftKey) ungroup(); else group(); return; }
@@ -634,6 +660,10 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
 
   /** The theme was switched by the user: carry the diagram's swatch colors across, as one undo step. */
   return {
+    setStatus,
+    isDirty: () => dirty,
+    hasDiagram: () => dirty || currentId !== null, // something to go back to from the dashboard
+    load,
     recolor(dark: boolean) {
       if (recolor(doc, dark)) { panelKey = '\0'; draw(); commit(); } else draw(); // the selection and handles follow the theme either way
     },

@@ -17,7 +17,26 @@
     header, #palette, #props { background: var(--surface); }
     header { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3); border-bottom: var(--stroke-hairline) solid var(--hairline); }
     header .mark { flex: none; }
-    header h1 { font: 700 18px/24px var(--font-display); letter-spacing: -0.02em; margin: 0 var(--space-3) 0 0; }
+    #home { display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-2); margin-right: var(--space-2); }
+    #home .wordmark { font: 700 18px/24px var(--font-display); letter-spacing: -0.02em; }
+    #diagram-name { width: 200px; font-size: 14px; line-height: 20px; min-height: 40px; }
+    body.dash header > :not(#home):not(#status):not(#audit):not(#account), body.dash header .menu { display: none; }
+    #dashboard { position: fixed; left: 0; right: 0; top: 48px; bottom: 0; z-index: 5; overflow: auto; background: var(--paper); padding: var(--space-6) var(--space-5); }
+    #dashboard[hidden] { display: none; }
+    #dashboard > * { max-width: 960px; margin-left: auto; margin-right: auto; }
+    #dashboard .bar { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); margin-bottom: var(--space-4); }
+    #dashboard h1 { font: 700 24px/32px var(--font-display); letter-spacing: -0.02em; margin: 0; }
+    #dashboard .actions { display: flex; gap: var(--space-2); }
+    #dashboard .rows { overflow: hidden; background: var(--surface); border: var(--stroke-hairline) solid var(--hairline); border-radius: var(--radius-lg); }
+    #dashboard .row { display: grid; grid-template-columns: minmax(0, 1fr) 150px 150px 96px; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-4); border-bottom: var(--stroke-hairline) solid var(--hairline); font: 500 12px/16px var(--font-mono); }
+    #dashboard .row:last-child { border-bottom: 0; }
+    #dashboard .row.head { color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; font-size: 11px; }
+    #dashboard .row .name { font: 600 14px/20px var(--font-sans); text-align: left; padding: 0 var(--space-2); margin-left: calc(var(--space-2) * -1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #dashboard .row.confirm { grid-template-columns: minmax(0, 1fr) auto auto; font: 500 14px/20px var(--font-sans); background: var(--coral-tint); }
+    #dashboard button.danger { background: var(--coral); border-color: var(--coral); color: var(--on-accent); }
+    #dashboard .none { margin: 0; padding: var(--space-6) var(--space-4); color: var(--muted); text-align: center; }
+    #dashboard .error { color: var(--coral); font-size: 12px; line-height: 16px; margin: 0 auto var(--space-2); }
+    #dashboard .error:empty { display: none; }
     body.code-open { grid-template-columns: 160px 1fr 360px 224px; }
     #code { background: var(--surface); border-left: var(--stroke-hairline) solid var(--hairline); display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-4); min-height: 0; }
     #code[hidden] { display: none; }
@@ -130,14 +149,14 @@
 </head>
 <body>
   <header>
-    <svg class="mark" viewBox="0 0 64 64" width="24" height="24" aria-hidden="true"><rect x="6" y="8" width="22" height="18" rx="5" fill="currentColor"/><path d="M28 17H50V30" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/><polygon points="43,28 57,28 50,38" fill="currentColor"/><circle cx="50" cy="48" r="10" style="fill:var(--accent)"/></svg>
-    <h1>Edgewise</h1>
+    <button id="home" class="ghost" title="Your diagrams" aria-label="Edgewise, your diagrams"><svg class="mark" viewBox="0 0 64 64" width="24" height="24" aria-hidden="true"><rect x="6" y="8" width="22" height="18" rx="5" fill="currentColor"/><path d="M28 17H50V30" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/><polygon points="43,28 57,28 50,38" fill="currentColor"/><circle cx="50" cy="48" r="10" style="fill:var(--accent)"/></svg><span class="wordmark">Edgewise</span></button>
+    <input id="diagram-name" type="text" maxlength="120" placeholder="Untitled diagram" aria-label="Diagram name" />
     <button id="undo" class="ghost icon" title="Undo (Ctrl/Cmd+Z)" aria-label="Undo"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4L3 7l3 3M3 7h6.5a3.5 3.5 0 010 7H7"/></svg></button><button id="redo" class="ghost icon" title="Redo (Shift+Ctrl/Cmd+Z)" aria-label="Redo"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 4l3 3-3 3M13 7H6.5a3.5 3.5 0 000 7H9"/></svg></button>
     <button id="code-toggle" class="ghost icon" title="Diagram code" aria-label="Diagram code" aria-pressed="false"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4L2.5 8 6 12M10 4l3.5 4L10 12"/></svg></button>
-    <button id="open" class="icon" title="Open a saved diagram (Ctrl/Cmd+O)" aria-label="Open"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 013.5 3H6l1.5 1.5h5A1.5 1.5 0 0114 6v5.5a1.5 1.5 0 01-1.5 1.5h-9A1.5 1.5 0 012 11.5z"/></svg></button><button id="save" class="primary icon" title="Save as JSON (Ctrl/Cmd+S)" aria-label="Save"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5h7l2 2v8a1 1 0 01-1 1h-8a1 1 0 01-1-1v-9a1 1 0 011-1zM5 2.5v3.5h5V2.5M5 13.5V9.5h6v4"/></svg></button>
+    <button id="open" class="icon" title="Open a diagram file (Ctrl/Cmd+O)" aria-label="Open"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 013.5 3H6l1.5 1.5h5A1.5 1.5 0 0114 6v5.5a1.5 1.5 0 01-1.5 1.5h-9A1.5 1.5 0 012 11.5z"/></svg></button><button id="save" class="primary icon" title="Save to your account (Ctrl/Cmd+S)" aria-label="Save"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5h7l2 2v8a1 1 0 01-1 1h-8a1 1 0 01-1-1v-9a1 1 0 011-1zM5 2.5v3.5h5V2.5M5 13.5V9.5h6v4"/></svg></button>
     <select id="bg" title="Export background" aria-label="Export background"><option value="#ffffff">White</option><option value="">Transparent</option><option value="#fcfbf9">Paper</option></select>
     <div class="menu"><button id="export" class="icon wide" title="Export" aria-haspopup="menu" aria-expanded="false" aria-controls="export-menu"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 10V2.5M5 5l3-2.5L11 5M3 9v3.5a1 1 0 001 1h8a1 1 0 001-1V9"/></svg>Export<svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg></button>
-      <div id="export-menu" role="menu" hidden><button id="export-svg" role="menuitem">SVG</button><button id="export-png" role="menuitem">PNG</button></div></div>
+      <div id="export-menu" role="menu" hidden><button id="export-svg" role="menuitem">SVG</button><button id="export-png" role="menuitem">PNG</button><button id="export-json" role="menuitem">JSON file</button></div></div>
     <input type="file" id="file" accept=".json,application/json" hidden />
     <label><input type="checkbox" id="snap" checked /> Snap to grid</label><span id="status" role="status"></span>
     <button id="audit" class="ghost icon" title="Audit log (administrators)" aria-label="Audit log" aria-haspopup="dialog" hidden><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h6l2.5 2.5v8.5a1 1 0 01-1 1h-7.5a1 1 0 01-1-1v-10a1 1 0 011-1zM5.5 8h5M5.5 10.5h5M5.5 5.5h2"/></svg></button>
@@ -145,6 +164,7 @@
   </header>
   <nav id="palette"></nav>
   <svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
+  <section id="dashboard" aria-label="Your diagrams" hidden></section>
   <dialog id="account-dialog" aria-label="Account"></dialog>
   <dialog id="audit-dialog" aria-label="Audit log"></dialog>
   <section id="code" aria-label="Diagram code" hidden>
