@@ -39,6 +39,9 @@
     button:disabled { opacity: .45; cursor: not-allowed; }
     /* Palette items and panel actions are quieter tools, not page actions. */
     #palette button, #props button { min-height: 36px; padding: 0 var(--space-3); font-weight: 500; text-align: left; border-color: var(--hairline); }
+    #palette button { display: flex; align-items: center; gap: var(--space-2); }
+    #palette button .ic { flex: none; color: var(--muted); }
+    #palette button:hover .ic { color: var(--ink); }
     #palette #theme { margin-top: auto; width: 36px; padding: 0; display: grid; place-items: center; }
     @media (prefers-reduced-motion: no-preference) { button { transition: background 120ms ease-out, filter 120ms ease-out; } }
     :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

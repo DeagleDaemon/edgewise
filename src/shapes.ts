@@ -34,3 +34,16 @@ export function portPoint(s: Shape, port: Port): { x: number; y: number } {
 }
 
 export const PORTS: Port[] = ['top', 'right', 'bottom', 'left'];
+
+/** The palette's 16px glyphs (1.4px stroke, round caps), drawn for the design system's icon style. */
+export const SHAPE_ICONS: Record<ShapeType, string> = {
+  rect: '<rect x="2.5" y="4" width="11" height="8"/>',
+  rounded: '<rect x="2.5" y="4" width="11" height="8" rx="2.5"/>',
+  ellipse: '<ellipse cx="8" cy="8" rx="5.5" ry="4"/>',
+  diamond: '<path d="M8 2.5L13.5 8 8 13.5 2.5 8z"/>',
+  triangle: '<path d="M8 3L13.5 13h-11z"/>',
+  parallelogram: '<path d="M5 4h8.5L11 12H2.5z"/>',
+  cylinder: '<ellipse cx="8" cy="4.5" rx="4.5" ry="1.8"/><path d="M3.5 4.5v7c0 1 2 1.8 4.5 1.8s4.5-.8 4.5-1.8v-7"/>',
+  container: '<rect x="2" y="2.5" width="12" height="11" rx="2" stroke-dasharray="2.5 2"/><rect x="5" y="6" width="6" height="4" rx="1"/>',
+  text: '<path d="M3.5 4V3h9v1M8 3v10M6 13h4"/>',
+};

@@ -6,7 +6,7 @@ import { History } from './history';
 import { connectorD, endPoint, labelPoint, render, routePoints } from './render';
 import { CATEGORIES, containerCategory, containerColors, newConnector, newShape, orderShapes, type Category } from './defaults';
 import { ICONS } from './icons';
-import { PORTS, SHAPE_LABELS } from './shapes';
+import { PORTS, SHAPE_ICONS, SHAPE_LABELS } from './shapes';
 import { colorPicker } from './colorpicker';
 import { FILL, STROKE, recolor } from './swatches';
 import { isDark } from './theme';
@@ -585,7 +585,8 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
   // Palette: drag onto the canvas to drop, or click to add at the centre of the view.
   for (const type of Object.keys(SHAPE_LABELS) as ShapeType[]) {
     const b = document.createElement('button');
-    b.textContent = SHAPE_LABELS[type];
+    b.innerHTML = `<svg class="ic" viewBox="0 0 16 16" aria-hidden="true">${SHAPE_ICONS[type]}</svg>`;
+    b.append(SHAPE_LABELS[type]); // a text node, so the label is still the button's name
     b.onpointerdown = down => {
       down.preventDefault();
       let ghost: HTMLElement | null = null;
