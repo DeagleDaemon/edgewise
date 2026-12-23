@@ -1,5 +1,5 @@
 // Account administration, run on the server (deploy/admin.sh) or locally with a .env:
-//   node dist/admin.js migrate | list | create-user <email> | reset-password <email> | disable <email> | enable <email> | delete-user <email> | audit [email] [days]
+//   node dist/admin.js migrate | list | create-user <email> | reset-password <email> | disable <email> | enable <email> | make-admin <email> | remove-admin <email> | delete-user <email>
 // A new password is printed once and never stored in readable form.
 import { randomBytes } from 'node:crypto';
 import { hashPassword, normalizeEmail } from './auth';
@@ -15,7 +15,7 @@ const stop = async (code: number, msg?: string) => { if (msg) console.error(msg)
 
 await store.migrate();
 const email = rawEmail === undefined ? undefined : normalizeEmail(rawEmail);
-if (['create-user', 'reset-password', 'disable', 'enable', 'delete-user'].includes(cmd ?? '') && !email) await stop(1, `Give a valid email address: admin ${cmd} <email>`);
+if (['create-user', 'reset-password', 'disable', 'enable', 'make-admin', 'remove-admin', 'delete-user'].includes(cmd ?? '') && !email) await stop(1, `Give a valid email address: admin ${cmd} <email>`);
 const existing = email ? await store.userByEmail(email) : undefined;
 const password = () => randomBytes(15).toString('base64url');
 // Administration is recorded too, as coming from "admin" (whoever has server access) about the account it touched.
@@ -25,7 +25,7 @@ const note = (action: string, target: { id: number; email: string } | undefined,
 switch (cmd) {
   case 'migrate': console.log('The database is up to date.'); break;
   case 'list':
-    for (const u of await store.listUsers()) console.log(`${u.email}${u.disabled ? ' (disabled)' : ''}  since ${new Date(u.createdAt).toISOString().slice(0, 10)}`);
+    for (const u of await store.listUsers()) console.log(`${u.email}${u.admin ? ' (admin)' : ''}${u.disabled ? ' (disabled)' : ''}  since ${new Date(u.createdAt).toISOString().slice(0, 10)}`);
     break;
   case 'create-user': {
     const pw = password(), u = await store.createUser(email!, await hashPassword(pw));
@@ -47,20 +47,18 @@ switch (cmd) {
     await note(cmd!, existing);
     console.log(`${email} is ${cmd}d.`);
     break;
-  case 'audit': { // audit [email] [days]: newest first, in this time zone (AUDIT_TZ, default South Africa)
-    const days = Number(/^\d+$/.test(rawEmail ?? '') ? rawEmail : (process.argv[4] ?? 30)), tz = process.env.AUDIT_TZ ?? 'Africa/Johannesburg';
-    const when = new Intl.DateTimeFormat('sv-SE', { timeZone: tz, dateStyle: 'short', timeStyle: 'medium' });
-    const list = await store.auditList({ email, since: Date.now() - days * 86_400_000, limit: 500 });
-    console.log(`${list.length} events in the last ${days} days${email ? ` for ${email}` : ''}, newest first (times in ${tz}):`);
-    for (const r of list) console.log([when.format(r.at), (r.email ?? '-').padEnd(28), r.action.padEnd(22), (r.detail ?? '').padEnd(34), r.ip ?? ''].join('  ').trimEnd());
+  case 'make-admin': case 'remove-admin':
+    if (!existing) await stop(1, `There is no account for ${email}.`);
+    await store.setAdmin(existing!.id, cmd === 'make-admin');
+    await note(cmd!.replace('-', '_'), existing);
+    console.log(`${email} ${cmd === 'make-admin' ? 'can now read the audit log in the app' : 'can no longer read the audit log'}.`);
     break;
-  }
   case 'delete-user':
     if (!existing) await stop(1, `There is no account for ${email}.`);
     await note('delete_user', existing);
     await store.deleteUser(existing!.id);
     console.log(`${email} and their sessions and tokens are deleted. Use disable instead to keep the account.`);
     break;
-  default: await stop(1, 'Usage: admin migrate | list | create-user <email> | reset-password <email> | disable <email> | enable <email> | delete-user <email> | audit [email] [days]');
+  default: await stop(1, 'Usage: admin migrate | list | create-user <email> | reset-password <email> | disable <email> | enable <email> | make-admin <email> | remove-admin <email> | delete-user <email>');
 }
 await stop(0);

@@ -133,7 +133,7 @@ export function createApp(o: AppOptions): Server {
       await audit(req, { user, action: 'logout' });
       return send(res, 200, { ok: true }, { 'set-cookie': setCookie('', 0) });
     }
-    if (path === '/api/me' && method === 'GET') return send(res, 200, { email: user.email });
+    if (path === '/api/me' && method === 'GET') return send(res, 200, { email: user.email, admin: user.admin });
     if (path === '/api/password' && method === 'POST') {
       const { current, next } = body;
       if (typeof current !== 'string' || typeof next !== 'string') return fail(res, 400, 'Enter your current and new password.');
@@ -165,6 +165,16 @@ export function createApp(o: AppOptions): Server {
       if (!(await store.revokeToken(user.id, Number(m[1])))) return fail(res, 404, 'There is no such token.');
       await audit(req, { user, action: 'token_revoked', detail: name });
       return send(res, 200, { ok: true });
+    }
+    if (path === '/api/audit' && method === 'GET') { // administrators only; the rows hold labels, never content
+      if (!user.admin) return fail(res, 403, 'Only an administrator can read the audit log.');
+      const q = new URL(req.url ?? '/', 'http://x').searchParams;
+      const email = q.get('email') ? normalizeEmail(q.get('email')) : undefined;
+      if (q.get('email') && !email) return fail(res, 400, 'Enter a full email address, or leave it empty for everyone.');
+      const days = Math.min(Math.max(Number(q.get('days')) || 30, 1), 3650);
+      const rows = await store.auditList({ email, since: Date.now() - days * 86_400_000, limit: 500 });
+      await audit(req, { user, action: 'audit_viewed', detail: `${days} days${email ? ', one account' : ''}` });
+      return send(res, 200, { rows });
     }
     if (path === '/api/activity' && method === 'POST') { // what the app did in this browser: only these labels are accepted, never content
       const a = typeof body.action === 'string' ? body.action : '';

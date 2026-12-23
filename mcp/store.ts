@@ -1,7 +1,7 @@
 import mysql, { type Pool, type ResultSetHeader, type RowDataPacket } from 'mysql2/promise';
 import { readFileSync } from 'node:fs';
 
-export interface User { id: number; email: string; passwordHash: string; disabled: boolean; createdAt: number }
+export interface User { id: number; email: string; passwordHash: string; disabled: boolean; admin: boolean; createdAt: number }
 export interface AuditEvent { userId?: number | null; email?: string | null; action: string; detail?: string | null; ip?: string | null; at?: number }
 export interface AuditRow { id: number; at: number; userId: number | null; email: string | null; action: string; detail: string | null; ip: string | null }
 export interface TokenRow { id: number; name: string; createdAt: number; lastUsedAt: number | null }
@@ -13,6 +13,7 @@ export interface Store {
   createUser(email: string, passwordHash: string): Promise<User | undefined>; // undefined when the email is taken
   setPassword(userId: number, passwordHash: string): Promise<void>; // also signs the user out everywhere
   setDisabled(userId: number, disabled: boolean): Promise<void>;
+  setAdmin(userId: number, admin: boolean): Promise<void>; // administrators can read the audit log
   deleteUser(userId: number): Promise<void>; // with their sessions and tokens
   listUsers(): Promise<User[]>;
   createSession(hash: string, userId: number, expiresAt: number): Promise<void>;
@@ -68,6 +69,7 @@ const MIGRATIONS: [string, string[]][] = [
       INDEX (email, at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
   ]],
+  ['003-admin-flag', ['ALTER TABLE users ADD COLUMN is_admin TINYINT(1) NOT NULL DEFAULT 0']],
 ];
 
 const isLoopback = (h: string) => ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(h);
@@ -81,9 +83,9 @@ export function connectionOptions(url: string): mysql.PoolOptions {
   return { ...base, ssl: { minVersion: 'TLSv1.2', ...(ca ? { ca: readFileSync(ca) } : {}) } };
 }
 
-type Row = RowDataPacket & { id: number; email: string; password_hash: string; disabled: number; created_at: number };
-const user = (r: Row): User => ({ id: r.id, email: r.email, passwordHash: r.password_hash, disabled: !!r.disabled, createdAt: r.created_at });
-const U = 'u.id, u.email, u.password_hash, u.disabled, u.created_at';
+type Row = RowDataPacket & { id: number; email: string; password_hash: string; disabled: number; is_admin: number; created_at: number };
+const user = (r: Row): User => ({ id: r.id, email: r.email, passwordHash: r.password_hash, disabled: !!r.disabled, admin: !!r.is_admin, createdAt: r.created_at });
+const U = 'u.id, u.email, u.password_hash, u.disabled, u.is_admin, u.created_at';
 
 export function mysqlStore(url: string): Store {
   const pool: Pool = mysql.createPool(connectionOptions(url));
@@ -113,6 +115,7 @@ export function mysqlStore(url: string): Store {
       await pool.execute('UPDATE users SET disabled = ? WHERE id = ?', [disabled ? 1 : 0, id]);
       if (disabled) await pool.execute('DELETE FROM sessions WHERE user_id = ?', [id]);
     },
+    async setAdmin(id, admin) { await pool.execute('UPDATE users SET is_admin = ? WHERE id = ?', [admin ? 1 : 0, id]); },
     async deleteUser(id) { await pool.execute('DELETE FROM users WHERE id = ?', [id]); }, // sessions and tokens go with it (ON DELETE CASCADE)
     async listUsers() { return (await rows<Row>(`SELECT ${U} FROM users u ORDER BY u.id`)).map(user); },
     async createSession(hash, userId, expiresAt) {
@@ -165,11 +168,12 @@ export function memoryStore(): Store {
     async userByEmail(email) { return [...users.values()].find(u => u.email === email); },
     async createUser(email, passwordHash) {
       if ([...users.values()].some(u => u.email === email)) return undefined;
-      const u = { id: nextUser++, email, passwordHash, disabled: false, createdAt: Date.now() };
+      const u = { id: nextUser++, email, passwordHash, disabled: false, admin: false, createdAt: Date.now() };
       users.set(u.id, u); return u;
     },
     async setPassword(id, hash) { users.get(id)!.passwordHash = hash; for (const [k, s] of sessions) if (s.userId === id) sessions.delete(k); },
     async setDisabled(id, disabled) { users.get(id)!.disabled = disabled; if (disabled) for (const [k, s] of sessions) if (s.userId === id) sessions.delete(k); },
+    async setAdmin(id, admin) { users.get(id)!.admin = admin; },
     async deleteUser(id) { users.delete(id); for (const [k, s] of sessions) if (s.userId === id) sessions.delete(k); for (const [k, x] of tokens) if (x.userId === id) tokens.delete(k); },
     async listUsers() { return [...users.values()]; },
     async createSession(hash, userId, expiresAt) { sessions.set(hash, { userId, expiresAt }); },

@@ -4,6 +4,7 @@ import { pngBlob, svgString } from './export';
 import { parseDoc, serialize } from './file';
 import { initCodePane } from './codepane';
 import { initAccount, reportActivity } from './account';
+import { initAudit } from './audit';
 import { History } from './history';
 import { connectorD, endPoint, labelPoint, render, routePoints } from './render';
 import { CATEGORIES, containerCategory, containerColors, newConnector, newShape, orderShapes, type Category } from './defaults';
@@ -629,6 +630,7 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
   });
   codePane.sync(true);
   initAccount(document.querySelector<HTMLButtonElement>('#account')!, document.querySelector<HTMLDialogElement>('#account-dialog')!, setStatus);
+  initAudit(document.querySelector<HTMLButtonElement>('#audit')!, document.querySelector<HTMLDialogElement>('#audit-dialog')!);
 
   /** The theme was switched by the user: carry the diagram's swatch colors across, as one undo step. */
   return {

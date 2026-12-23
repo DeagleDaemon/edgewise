@@ -68,7 +68,7 @@ test('once signed in the app is served, and nothing outside its folder is', asyn
 test('sign-in sets a locked-down cookie and says the same thing for a wrong email and a wrong password', async () => {
   const { r, cookie } = await login();
   assert.equal(r.status, 200); assert.match(r.headers.get('set-cookie'), /HttpOnly; SameSite=Strict; Path=\//);
-  assert.deepEqual(await (await req('/api/me', { method: 'GET', origin: null, headers: { cookie } })).json(), { email: 'ann@example.com' });
+  assert.deepEqual(await (await req('/api/me', { method: 'GET', origin: null, headers: { cookie } })).json(), { email: 'ann@example.com', admin: false });
   const a = await login('ann@example.com', 'wrong password!!'), b = await login('nobody@example.com', 'wrong password!!');
   assert.equal(a.r.status, 401); assert.equal(b.r.status, 401);
   assert.equal((await a.r.json()).error, (await b.r.json()).error);
@@ -228,4 +228,21 @@ test('the audit log records sign-ins, token changes, tool use and app activity, 
   assert.ok((await store.auditList({ limit: 1000 })).every(x => typeof x.at === 'number' && x.at > 1e12));
   assert.ok((await store.auditList({ limit: 1000 })).some(x => x.action === 'mcp_denied' && x.ip === from));
   assert.ok(mine.length === 7 && (await store.auditList({ email, limit: 100 })).every(x => x.ip === from));
+});
+
+test('only an administrator can read the audit log, and reading it is itself logged', async () => {
+  const from = fresh(), boss = 'boss@example.com';
+  await store.setAdmin((await store.createUser(boss, await hashPassword(PW))).id, true);
+  const plain = await login('ann@example.com', PW, from), admin = await login(boss, PW, from);
+  const get = (path, cookie) => req(path, { method: 'GET', headers: cookie ? { cookie } : {}, from });
+  assert.equal((await get('/api/audit')).status, 401); // signed out
+  assert.equal((await get('/api/audit', plain.cookie)).status, 403);
+  assert.equal((await (await get('/api/me', plain.cookie)).json()).admin, false);
+  assert.equal((await (await get('/api/me', admin.cookie)).json()).admin, true);
+  const r = await get('/api/audit?days=7&email=' + boss, admin.cookie);
+  assert.equal(r.status, 200);
+  const { rows } = await r.json();
+  assert.ok(rows.length >= 1 && rows.every(x => x.email === boss) && rows[0].at > 1e12);
+  assert.equal((await get('/api/audit?email=not-an-email', admin.cookie)).status, 400);
+  assert.ok((await store.auditList({ email: boss, limit: 50 })).some(x => x.action === 'audit_viewed'));
 });
