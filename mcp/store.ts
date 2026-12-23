@@ -1,7 +1,9 @@
 import mysql, { type Pool, type ResultSetHeader, type RowDataPacket } from 'mysql2/promise';
 import { readFileSync } from 'node:fs';
 
-export interface User { id: number; email: string; passwordHash: string; disabled: boolean; createdAt: number }
+export interface User { id: number; email: string; passwordHash: string; disabled: boolean; admin: boolean; createdAt: number }
+export interface AuditEvent { userId?: number | null; email?: string | null; action: string; detail?: string | null; ip?: string | null; at?: number }
+export interface AuditRow { id: number; at: number; userId: number | null; email: string | null; action: string; detail: string | null; ip: string | null }
 export interface TokenRow { id: number; name: string; createdAt: number; lastUsedAt: number | null }
 
 /** Everything the accounts need from a database. MySQL in production, memory in tests. Times are epoch milliseconds. */
@@ -11,6 +13,7 @@ export interface Store {
   createUser(email: string, passwordHash: string): Promise<User | undefined>; // undefined when the email is taken
   setPassword(userId: number, passwordHash: string): Promise<void>; // also signs the user out everywhere
   setDisabled(userId: number, disabled: boolean): Promise<void>;
+  setAdmin(userId: number, admin: boolean): Promise<void>; // administrators can read the audit log
   deleteUser(userId: number): Promise<void>; // with their sessions and tokens
   listUsers(): Promise<User[]>;
   createSession(hash: string, userId: number, expiresAt: number): Promise<void>;
@@ -20,6 +23,9 @@ export interface Store {
   listTokens(userId: number): Promise<TokenRow[]>;
   revokeToken(userId: number, id: number): Promise<boolean>;
   tokenUser(hash: string): Promise<User | undefined>;
+  /** Append-only record of who did what. Rows keep the email as it was, so they still read after an account is deleted. */
+  audit(e: AuditEvent): Promise<void>;
+  auditList(q: { email?: string; since?: number; limit: number }): Promise<AuditRow[]>; // newest first
   close(): Promise<void>;
 }
 
@@ -50,6 +56,20 @@ const MIGRATIONS: [string, string[]][] = [
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
   ]],
+  ['002-audit-log', [
+    `CREATE TABLE audit_log (
+      id BIGINT AUTO_INCREMENT PRIMARY KEY,
+      at BIGINT NOT NULL,
+      user_id INT NULL,
+      email VARCHAR(254) NULL,
+      action VARCHAR(40) NOT NULL,
+      detail VARCHAR(255) NULL,
+      ip VARCHAR(45) NULL,
+      INDEX (at),
+      INDEX (email, at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  ]],
+  ['003-admin-flag', ['ALTER TABLE users ADD COLUMN is_admin TINYINT(1) NOT NULL DEFAULT 0']],
 ];
 
 const isLoopback = (h: string) => ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(h);
@@ -63,9 +83,9 @@ export function connectionOptions(url: string): mysql.PoolOptions {
   return { ...base, ssl: { minVersion: 'TLSv1.2', ...(ca ? { ca: readFileSync(ca) } : {}) } };
 }
 
-type Row = RowDataPacket & { id: number; email: string; password_hash: string; disabled: number; created_at: number };
-const user = (r: Row): User => ({ id: r.id, email: r.email, passwordHash: r.password_hash, disabled: !!r.disabled, createdAt: r.created_at });
-const U = 'u.id, u.email, u.password_hash, u.disabled, u.created_at';
+type Row = RowDataPacket & { id: number; email: string; password_hash: string; disabled: number; is_admin: number; created_at: number };
+const user = (r: Row): User => ({ id: r.id, email: r.email, passwordHash: r.password_hash, disabled: !!r.disabled, admin: !!r.is_admin, createdAt: r.created_at });
+const U = 'u.id, u.email, u.password_hash, u.disabled, u.is_admin, u.created_at';
 
 export function mysqlStore(url: string): Store {
   const pool: Pool = mysql.createPool(connectionOptions(url));
@@ -95,6 +115,7 @@ export function mysqlStore(url: string): Store {
       await pool.execute('UPDATE users SET disabled = ? WHERE id = ?', [disabled ? 1 : 0, id]);
       if (disabled) await pool.execute('DELETE FROM sessions WHERE user_id = ?', [id]);
     },
+    async setAdmin(id, admin) { await pool.execute('UPDATE users SET is_admin = ? WHERE id = ?', [admin ? 1 : 0, id]); },
     async deleteUser(id) { await pool.execute('DELETE FROM users WHERE id = ?', [id]); }, // sessions and tokens go with it (ON DELETE CASCADE)
     async listUsers() { return (await rows<Row>(`SELECT ${U} FROM users u ORDER BY u.id`)).map(user); },
     async createSession(hash, userId, expiresAt) {
@@ -121,6 +142,17 @@ export function mysqlStore(url: string): Store {
       void pool.execute('UPDATE access_tokens SET last_used_at = ? WHERE id = ?', [Date.now(), r.tid]).catch(() => {});
       return user(r);
     },
+    async audit(e) {
+      await pool.execute('INSERT INTO audit_log (at, user_id, email, action, detail, ip) VALUES (?, ?, ?, ?, ?, ?)',
+        [e.at ?? Date.now(), e.userId ?? null, e.email?.slice(0, 254) ?? null, e.action.slice(0, 40), e.detail?.slice(0, 255) ?? null, e.ip?.slice(0, 45) ?? null]);
+    },
+    async auditList({ email, since, limit }) {
+      const where = [email ? 'email = ?' : '', since ? 'at >= ?' : ''].filter(Boolean).join(' AND ');
+      const args = [...(email ? [email] : []), ...(since ? [since] : [])];
+      return (await rows<RowDataPacket & { id: number; at: number; user_id: number | null; email: string | null; action: string; detail: string | null; ip: string | null }>(
+        `SELECT id, at, user_id, email, action, detail, ip FROM audit_log ${where ? 'WHERE ' + where : ''} ORDER BY id DESC LIMIT ${Math.min(Math.max(1, Math.floor(limit)), 10000)}`, args))
+        .map(r => ({ id: r.id, at: r.at, userId: r.user_id, email: r.email, action: r.action, detail: r.detail, ip: r.ip }));
+    },
     close: () => pool.end(),
   };
 }
@@ -129,17 +161,19 @@ export function memoryStore(): Store {
   let nextUser = 1, nextToken = 1;
   const users = new Map<number, User>(), sessions = new Map<string, { userId: number; expiresAt: number }>();
   const tokens = new Map<number, { userId: number; name: string; hash: string; createdAt: number; lastUsedAt: number | null }>();
+  const log: AuditRow[] = [];
   const live = (id: number) => { const u = users.get(id); return u && !u.disabled ? u : undefined; };
   return {
     async migrate() {},
     async userByEmail(email) { return [...users.values()].find(u => u.email === email); },
     async createUser(email, passwordHash) {
       if ([...users.values()].some(u => u.email === email)) return undefined;
-      const u = { id: nextUser++, email, passwordHash, disabled: false, createdAt: Date.now() };
+      const u = { id: nextUser++, email, passwordHash, disabled: false, admin: false, createdAt: Date.now() };
       users.set(u.id, u); return u;
     },
     async setPassword(id, hash) { users.get(id)!.passwordHash = hash; for (const [k, s] of sessions) if (s.userId === id) sessions.delete(k); },
     async setDisabled(id, disabled) { users.get(id)!.disabled = disabled; if (disabled) for (const [k, s] of sessions) if (s.userId === id) sessions.delete(k); },
+    async setAdmin(id, admin) { users.get(id)!.admin = admin; },
     async deleteUser(id) { users.delete(id); for (const [k, s] of sessions) if (s.userId === id) sessions.delete(k); for (const [k, x] of tokens) if (x.userId === id) tokens.delete(k); },
     async listUsers() { return [...users.values()]; },
     async createSession(hash, userId, expiresAt) { sessions.set(hash, { userId, expiresAt }); },
@@ -149,6 +183,8 @@ export function memoryStore(): Store {
     async listTokens(userId) { return [...tokens].filter(([, t]) => t.userId === userId).map(([id, t]) => ({ id, name: t.name, createdAt: t.createdAt, lastUsedAt: t.lastUsedAt })); },
     async revokeToken(userId, id) { return tokens.get(id)?.userId === userId && tokens.delete(id); },
     async tokenUser(hash) { const t = [...tokens.values()].find(x => x.hash === hash); if (!t) return undefined; t.lastUsedAt = Date.now(); return live(t.userId); },
+    async audit(e) { log.push({ id: log.length + 1, at: e.at ?? Date.now(), userId: e.userId ?? null, email: e.email ?? null, action: e.action, detail: e.detail ?? null, ip: e.ip ?? null }); },
+    async auditList({ email, since, limit }) { return log.filter(r => (!email || r.email === email) && (!since || r.at >= since)).reverse().slice(0, limit); },
     async close() {},
   };
 }

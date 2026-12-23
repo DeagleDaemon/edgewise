@@ -5,6 +5,10 @@ async function api<T>(path: string, method = 'GET', body?: unknown): Promise<{ o
   const r = await fetch(path, { method, headers: body === undefined ? {} : { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
   return { ok: r.ok, status: r.status, data: (await r.json().catch(() => ({}))) as T & { error?: string } };
 }
+/** Tells the server what was done here, by label only (never content), for the audit log. Fire and forget: a failure changes nothing for the person. */
+export function reportActivity(action: 'open_file' | 'save_file' | 'export_svg' | 'export_png' | 'generate_code') {
+  void fetch('/api/activity', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action }), keepalive: true }).catch(() => {});
+}
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> & { class?: string } = {}, ...kids: (Node | string)[]) => {
   const e = document.createElement(tag);
   const { class: cls, ...rest } = props;

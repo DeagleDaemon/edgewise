@@ -3,7 +3,8 @@ import { buildClip, instantiate, parseClip, type Clip } from './clipboard';
 import { pngBlob, svgString } from './export';
 import { parseDoc, serialize } from './file';
 import { initCodePane } from './codepane';
-import { initAccount } from './account';
+import { initAccount, reportActivity } from './account';
+import { initAudit } from './audit';
 import { History } from './history';
 import { connectorD, endPoint, labelPoint, render, routePoints } from './render';
 import { CATEGORIES, containerCategory, containerColors, newConnector, newShape, orderShapes, type Category } from './defaults';
@@ -99,21 +100,21 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
   }
   function save() {
     download(new Blob([serialize(doc)], { type: 'application/json' }), 'edgewise-diagram.json');
-    setStatus('Saved.');
+    setStatus('Saved.'); reportActivity('save_file');
   }
   const background = () => document.querySelector<HTMLSelectElement>('#bg')!.value || null; // empty value is transparent
   function exportSvg() {
     const out = svgString(doc, background());
     if (!out) { setStatus("Couldn't export. The canvas is empty.", true); return; }
     download(new Blob([out.svg], { type: 'image/svg+xml' }), 'edgewise-diagram.svg');
-    setStatus('Exported SVG.');
+    setStatus('Exported SVG.'); reportActivity('export_svg');
   }
   async function exportPng() {
     const out = svgString(doc, background());
     if (!out) { setStatus("Couldn't export. The canvas is empty.", true); return; }
     try {
       download(await pngBlob(out.svg, out.w, out.h), 'edgewise-diagram.png');
-      setStatus('Exported PNG.');
+      setStatus('Exported PNG.'); reportActivity('export_png');
     } catch {
       setStatus("Couldn't export. The browser couldn't draw the image.", true);
     }
@@ -144,7 +145,7 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
     resetView();
     changed(); // one history step, so Ctrl+Z brings back what was open before
     codePane?.sync(true);
-    setStatus('Opened.');
+    setStatus('Opened.'); reportActivity('open_file');
   }
   document.querySelector<HTMLButtonElement>('#save')!.onclick = save;
   document.querySelector<HTMLButtonElement>('#open')!.onclick = () => fileInput.click();
@@ -629,6 +630,7 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
   });
   codePane.sync(true);
   initAccount(document.querySelector<HTMLButtonElement>('#account')!, document.querySelector<HTMLDialogElement>('#account-dialog')!, setStatus);
+  initAudit(document.querySelector<HTMLButtonElement>('#audit')!, document.querySelector<HTMLDialogElement>('#audit-dialog')!);
 
   /** The theme was switched by the user: carry the diagram's swatch colors across, as one undo step. */
   return {

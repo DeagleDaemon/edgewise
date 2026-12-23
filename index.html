@@ -106,6 +106,24 @@
     #account-dialog pre { white-space: pre-wrap; word-break: break-all; margin: var(--space-2) 0; padding: var(--space-2) var(--space-3); background: var(--paper); border: var(--stroke-hairline) solid var(--hairline); border-radius: var(--radius-md); font: 500 11px/16px var(--font-mono); }
     #account-dialog .error { color: var(--coral); font-size: 12px; line-height: 16px; margin: var(--space-1) 0 0; }
     #account-dialog .error:empty { display: none; }
+    #audit[hidden] { display: none; }
+    #audit-dialog { width: min(920px, calc(100vw - 32px)); max-height: calc(100vh - 64px); padding: var(--space-4) var(--space-5) var(--space-5); color: var(--ink); background: var(--surface); border: var(--stroke-hairline) solid var(--hairline); border-radius: var(--radius-lg); box-shadow: var(--shadow-frame); }
+    #audit-dialog::backdrop { background: rgb(20 33 61 / 0.35); }
+    #audit-dialog .bar { display: flex; justify-content: space-between; align-items: center; }
+    #audit-dialog h1 { font: 600 20px/28px var(--font-sans); margin: 0; }
+    #audit-dialog .row { display: flex; gap: var(--space-2); flex-wrap: wrap; margin: var(--space-3) 0; align-items: center; }
+    #audit-dialog .row input { flex: 1 1 200px; min-width: 0; }
+    #audit-dialog button { min-height: 32px; padding: 0 var(--space-3); }
+    #audit-dialog button.ghost.icon { padding: 0; }
+    #audit-dialog .hint { color: var(--muted); font-size: 12px; line-height: 16px; margin: 0; }
+    #audit-dialog .scroll { overflow: auto; max-height: calc(100vh - 280px); border: var(--stroke-hairline) solid var(--hairline); border-radius: var(--radius-md); }
+    #audit-dialog table { width: 100%; border-collapse: collapse; font: 500 12px/16px var(--font-mono); }
+    #audit-dialog th { position: sticky; top: 0; background: var(--surface); text-align: left; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; font-size: 11px; }
+    #audit-dialog th, #audit-dialog td { padding: var(--space-1) var(--space-2); border-bottom: var(--stroke-hairline) solid var(--hairline); white-space: nowrap; }
+    #audit-dialog td.detail { white-space: normal; }
+    #audit-dialog tr.bad td.action { color: var(--coral); }
+    #audit-dialog .error { color: var(--coral); font-size: 12px; line-height: 16px; margin: var(--space-1) 0 0; }
+    #audit-dialog .error:empty { display: none; }
     body.code-open #empty { right: 584px; }
     #empty[hidden] { display: none; }
   </style>
@@ -122,11 +140,13 @@
       <div id="export-menu" role="menu" hidden><button id="export-svg" role="menuitem">SVG</button><button id="export-png" role="menuitem">PNG</button></div></div>
     <input type="file" id="file" accept=".json,application/json" hidden />
     <label><input type="checkbox" id="snap" checked /> Snap to grid</label><span id="status" role="status"></span>
+    <button id="audit" class="ghost icon" title="Audit log (administrators)" aria-label="Audit log" aria-haspopup="dialog" hidden><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h6l2.5 2.5v8.5a1 1 0 01-1 1h-7.5a1 1 0 01-1-1v-10a1 1 0 011-1zM5.5 8h5M5.5 10.5h5M5.5 5.5h2"/></svg></button>
     <button id="account" class="ghost icon" title="Account" aria-label="Account" aria-haspopup="dialog"><svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="6" r="2.5"/><path d="M3 13c.5-3 2.5-4 5-4s4.5 1 5 4"/></svg></button>
   </header>
   <nav id="palette"></nav>
   <svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
   <dialog id="account-dialog" aria-label="Account"></dialog>
+  <dialog id="audit-dialog" aria-label="Audit log"></dialog>
   <section id="code" aria-label="Diagram code" hidden>
     <div class="bar"><h1>Diagram code</h1><button id="code-generate" title="Generate the diagram from this code (Ctrl/Cmd+Enter)">Generate</button></div>
     <textarea spellcheck="false" aria-label="Diagram code" aria-describedby="code-errors"></textarea>
