@@ -14,7 +14,8 @@ export function validShape(v: unknown): v is Shape {
   return id(v.id) && typeof v.type === 'string' && Object.hasOwn(SHAPE_LABELS, v.type)
     && num(v.x) && num(v.y) && num(v.w) && num(v.h) && v.w > 0 && v.h > 0
     && typeof v.text === 'string' && (v.groupId === undefined || id(v.groupId))
-    && colour(st.fill) && colour(st.stroke) && num(st.strokeWidth) && st.strokeWidth >= 0;
+    && colour(st.fill) && colour(st.stroke) && num(st.strokeWidth) && st.strokeWidth >= 0
+    && (st.textColor === undefined || colour(st.textColor));
 }
 
 function validEnd(v: unknown): v is End {

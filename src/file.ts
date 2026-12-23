@@ -9,9 +9,9 @@ export const serialize = (doc: Doc): string =>
 export function parseDoc(text: string): { doc: Doc } | { error: string } {
   let v: unknown;
   try { v = JSON.parse(text); } catch { return { error: 'It is not valid JSON.' }; }
-  if (!obj(v) || typeof v.version !== 'number') return { error: 'It is not an EdgeWise diagram.' };
-  if (v.version > 1) return { error: 'It was saved by a newer version of EdgeWise.' };
-  if (v.version !== 1) return { error: 'It is not an EdgeWise diagram.' };
+  if (!obj(v) || typeof v.version !== 'number') return { error: 'It is not an Edgewise diagram.' };
+  if (v.version > 1) return { error: 'It was saved by a newer version of Edgewise.' };
+  if (v.version !== 1) return { error: 'It is not an Edgewise diagram.' };
   const g = v.grid;
   if (!obj(g) || !num(g.size) || g.size <= 0 || typeof g.snap !== 'boolean') return { error: 'Its grid settings are invalid.' };
   if (!Array.isArray(v.shapes) || !Array.isArray(v.connectors)) return { error: 'It is missing its shapes or connectors.' };

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>EdgeWise</title>
+  <title>Edgewise</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700&family=Instrument+Sans:wght@400;500;600&display=swap" />
@@ -32,7 +32,7 @@
   </style>
 </head>
 <body>
-  <header><h1>EdgeWise</h1><button id="undo" title="Undo (Ctrl/Cmd+Z)">Undo</button><button id="redo" title="Redo (Shift+Ctrl/Cmd+Z)">Redo</button><button id="open" title="Open a saved diagram (Ctrl/Cmd+O)">Open</button><button id="save" title="Save as JSON (Ctrl/Cmd+S)">Save</button><select id="bg" title="Export background" aria-label="Export background"><option value="#ffffff">White</option><option value="">Transparent</option><option value="#fcfbf9">Paper</option></select><button id="export-svg">Export SVG</button><button id="export-png">Export PNG</button><input type="file" id="file" accept=".json,application/json" hidden /><label><input type="checkbox" id="snap" checked /> Snap to grid</label><span id="status" role="status"></span></header>
+  <header><h1>Edgewise</h1><button id="undo" title="Undo (Ctrl/Cmd+Z)">Undo</button><button id="redo" title="Redo (Shift+Ctrl/Cmd+Z)">Redo</button><button id="open" title="Open a saved diagram (Ctrl/Cmd+O)">Open</button><button id="save" title="Save as JSON (Ctrl/Cmd+S)">Save</button><select id="bg" title="Export background" aria-label="Export background"><option value="#ffffff">White</option><option value="">Transparent</option><option value="#fcfbf9">Paper</option></select><button id="export-svg">Export SVG</button><button id="export-png">Export PNG</button><input type="file" id="file" accept=".json,application/json" hidden /><label><input type="checkbox" id="snap" checked /> Snap to grid</label><span id="status" role="status"></span></header>
   <nav id="palette"></nav>
   <svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
   <aside id="props"></aside>

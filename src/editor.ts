@@ -5,7 +5,7 @@ import { parseDoc, serialize } from './file';
 import { History } from './history';
 import { connectorD, point, render } from './render';
 import { PORTS, SHAPE_LABELS } from './shapes';
-import { ARROW_TYPES, type ArrowType, type Connector, Doc, End, Port, Shape, ShapeType, View } from './types';
+import { ARROW_TYPES, DEFAULT_TEXT_COLOUR, type ArrowType, type Connector, Doc, End, Port, Shape, ShapeType, View } from './types';
 
 const HANDLES: Record<Handle, [number, number, string]> = {
   nw: [0, 0, 'nwse-resize'], n: [.5, 0, 'ns-resize'], ne: [1, 0, 'nesw-resize'], e: [1, .5, 'ew-resize'],
@@ -270,9 +270,12 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
     } else if (sel.size) {
       const all = [...sel].map(shape), first = all[0];
       title(sel.size === 1 ? SHAPE_LABELS[first.type] : `${sel.size} shapes`);
-      row('Fill', input('color', first.style.fill, v => apply(() => all.forEach(s => { s.style.fill = v; }))));
-      row('Outline', input('color', first.style.stroke, v => apply(() => all.forEach(s => { s.style.stroke = v; }))));
-      row('Width', num(first.style.strokeWidth, n => apply(() => all.forEach(s => { s.style.strokeWidth = n; })), 0, 20));
+      row('Text colour', input('color', first.style.textColor ?? DEFAULT_TEXT_COLOUR, v => apply(() => all.forEach(s => { s.style.textColor = v; }))));
+      if (!all.every(s => s.type === 'text')) { // a text label draws no box, so these would change nothing visible
+        row('Fill', input('color', first.style.fill, v => apply(() => all.forEach(s => { s.style.fill = v; }))));
+        row('Outline', input('color', first.style.stroke, v => apply(() => all.forEach(s => { s.style.stroke = v; }))));
+        row('Width', num(first.style.strokeWidth, n => apply(() => all.forEach(s => { s.style.strokeWidth = n; })), 0, 20));
+      }
       const actions = document.createElement('div');
       actions.className = 'row';
       const btn = (label: string, f: () => void) => { const b = document.createElement('button'); b.textContent = label; b.onclick = f; actions.append(b); };
@@ -292,7 +295,7 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
     Object.assign(i.style, {
       position: 'fixed', left: r.left + view.x + s.x * k + 'px', top: r.top + view.y + s.y * k + 'px',
       width: s.w * k + 'px', height: s.h * k + 'px', font: `${14 * k}px sans-serif`, textAlign: 'center',
-      border: `2px solid ${BLUE}`, boxSizing: 'border-box', zIndex: '10', background: '#fff',
+      border: `2px solid ${BLUE}`, boxSizing: 'border-box', zIndex: '10', background: 'var(--surface)', color: 'var(--ink)',
     });
     let done = false;
     const finish = (save: boolean) => {
@@ -312,7 +315,7 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
     const w = g * 16, h = type === 'text' ? g * 4 : g * 8;
     const s: Shape = {
       id: crypto.randomUUID(), type, x: snap(cx - w / 2), y: snap(cy - h / 2), w, h, text: type === 'text' ? 'Text' : '',
-      style: { fill: '#ffffff', stroke: '#7a8194', strokeWidth: 1.5 }, // surface, line, stroke-edge
+      style: { fill: '#ffffff', stroke: '#7a8194', strokeWidth: 1.5, textColor: DEFAULT_TEXT_COLOUR }, // surface, line, stroke-edge, ink
     };
     doc.shapes.push(s);
     sel = new Set([s.id]); selConn = null;

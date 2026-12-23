@@ -1,4 +1,4 @@
-# EdgeWise
+# Edgewise
 
 A diagram editor: shapes, connectors with configurable arrows, drag and drop, a guided canvas. Documents save and load as JSON and export to SVG and PNG, transparent or opaque. Vite, TypeScript, no runtime dependencies.
 
@@ -25,6 +25,8 @@ Rules that apply to every change:
 - Exported text must not depend on web fonts (PNG export taints on cross-origin fonts): use a system fallback or embed the font.
 - Checks before finishing: `npx tsc --noEmit && npm test && npx vite build`.
 
-## Open decision
+## Decisions
 
-The product name is written "EdgeWise" in the page title but "Edgewise" in the design system. Ask before changing either.
+- The product name is **Edgewise** (decided 23 December 2026), matching the design system. File names are lowercase `edgewise-*`.
+- What is displayed is what is stored. Diagram colours (fill, outline, `textColor`, connector colour) are literal values in the document, so a saved, exported or reopened diagram looks exactly as it did on screen, in either theme. Do not add a displayed property that the file format cannot carry. Pan, zoom and selection are editor state and are not saved.
+- Shapes carry their own text colour (`style.textColor`, default the `ink` token `#14213d`), so text can be made light on a dark canvas.

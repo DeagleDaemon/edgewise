@@ -1,6 +1,7 @@
 export type ShapeType = 'rect' | 'rounded' | 'ellipse' | 'diamond' | 'triangle' | 'parallelogram' | 'cylinder' | 'text';
 
-export interface Style { fill: string; stroke: string; strokeWidth: number }
+export const DEFAULT_TEXT_COLOUR = '#14213d'; // the design system's ink
+export interface Style { fill: string; stroke: string; strokeWidth: number; textColor?: string }
 
 export interface Shape {
   id: string;

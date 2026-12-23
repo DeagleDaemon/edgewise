@@ -1,5 +1,5 @@
 import { portPoint, shapePath } from './shapes';
-import type { Arrow, Connector, Doc, End, View } from './types';
+import { DEFAULT_TEXT_COLOUR, type Arrow, type Connector, type Doc, type End, type View } from './types';
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
@@ -59,7 +59,7 @@ export function diagramMarkup(doc: Doc): string {
     const stroke = s.type === 'text' ? 'none' : s.style.stroke;
     return `<g data-id="${s.id}" transform="translate(${s.x} ${s.y})">` +
       `<path d="${shapePath(s.type, s.w, s.h)}" pointer-events="all" fill="${fill}" stroke="${stroke}" stroke-width="${s.style.strokeWidth}"/>` +
-      (s.text ? `<text x="${s.w / 2}" y="${s.h / 2}" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="14" fill="#1a1d24">${esc(s.text)}</text>` : '') +
+      (s.text ? `<text x="${s.w / 2}" y="${s.h / 2}" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="14" fill="${s.style.textColor ?? DEFAULT_TEXT_COLOUR}">${esc(s.text)}</text>` : '') +
       '</g>';
   });
   return `<defs>${cs.map(c => c.defs).join('')}</defs>${shapes.join('')}${cs.map(c => c.el).join('')}`;

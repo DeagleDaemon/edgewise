@@ -6,7 +6,7 @@ const sample = (): Doc => {
   const d = newDoc();
   d.grid.snap = false;
   d.shapes = [
-    { id: 'a', type: 'rounded', x: 8, y: 16, w: 128, h: 64, text: 'Quote " and <b> & ünï', style: { fill: '#fde3db', stroke: '#e8431f', strokeWidth: 2.5 }, groupId: 'g' },
+    { id: 'a', type: 'rounded', x: 8, y: 16, w: 128, h: 64, text: 'Quote " and <b> & ünï', style: { fill: '#fde3db', stroke: '#e8431f', strokeWidth: 2.5, textColor: '#ffffff' }, groupId: 'g' },
     { id: 'b', type: 'cylinder', x: 300.5, y: -40, w: 64, h: 96, text: '', style: { fill: '#ffffff', stroke: '#7a8194', strokeWidth: 0 }, groupId: 'g' },
     { id: 'c', type: 'text', x: 0, y: 200, w: 96, h: 32, text: 'Text', style: { fill: '#ffffff', stroke: '#7a8194', strokeWidth: 1.5 } },
   ];
@@ -35,11 +35,11 @@ const err = (r: ReturnType<typeof parseDoc>) => ('error' in r ? r.error : null);
 
 test('rejects files that are not diagrams', () => {
   expect(err(parseDoc('nope'))).toBe('It is not valid JSON.');
-  expect(err(parseDoc('{"a":1}'))).toBe('It is not an EdgeWise diagram.');
-  expect(err(parseDoc('[]'))).toBe('It is not an EdgeWise diagram.');
+  expect(err(parseDoc('{"a":1}'))).toBe('It is not an Edgewise diagram.');
+  expect(err(parseDoc('[]'))).toBe('It is not an Edgewise diagram.');
 });
 test('rejects a newer version', () => {
-  expect(err(parseDoc(JSON.stringify({ ...sample(), version: 2 })))).toBe('It was saved by a newer version of EdgeWise.');
+  expect(err(parseDoc(JSON.stringify({ ...sample(), version: 2 })))).toBe('It was saved by a newer version of Edgewise.');
 });
 test('names the bad shape and connector', () => {
   expect(err(withEdit(d => { d.shapes[1].w = -1; }))).toBe('Shape 2 is invalid.');
@@ -48,6 +48,9 @@ test('names the bad shape and connector', () => {
 test('rejects duplicate ids and dangling connectors', () => {
   expect(err(withEdit(d => { d.shapes[1].id = 'a'; }))).toBe('Two items share the same id.');
   expect(err(withEdit(d => { d.shapes.pop(); }))).toBe('A connector points at a shape that is not in the file.');
+});
+test('rejects markup in the text colour', () => {
+  expect(err(withEdit(d => { d.shapes[0].style.textColor = '#fff" onload="alert(1)'; }))).toBe('Shape 1 is invalid.');
 });
 test('rejects markup in colours', () => {
   expect(err(withEdit(d => { d.shapes[0].style.fill = '#fff" onload="alert(1)'; }))).toBe('Shape 1 is invalid.');
