@@ -7,6 +7,8 @@ import { connectorD, endPoint, labelPoint, render, routePoints } from './render'
 import { CATEGORIES, containerCategory, containerColors, newConnector, newShape, orderShapes, type Category } from './defaults';
 import { ICONS } from './icons';
 import { PORTS, SHAPE_LABELS } from './shapes';
+import { colorPicker } from './colorpicker';
+import { FILL, STROKE, recolor } from './swatches';
 import { isDark } from './theme';
 import { ARROW_TYPES, DEFAULT_TEXT_COLOR, ICON_NAMES, type ArrowType, type Connector, type Doc, type End, type IconName, type Port, type ShapeType, type View } from './types';
 
@@ -280,19 +282,20 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
       i.onchange = () => { on(i.checked); commit(); }; return i;
     };
     const apply = (f: () => void) => { f(); draw(); };
-    const hex6 = (c: string) => (/^#[0-9a-f]{6}/i.test(c) ? c.slice(0, 7) : '#ffffff'); // a color input takes #rrggbb only
+    const pick = (label: string, value: string, swatches: typeof STROKE, on: (v: string) => void) =>
+      colorPicker({ label, value, swatches, dark: isDark(), onPick: v => { on(v); commit(); } });
 
     if (selConn) {
       const c = conn(selConn);
       title('Edge');
       section('Line');
-      row('Color', input('color', c.style.stroke, v => apply(() => { c.style.stroke = v; })));
+      row('Color', pick('Line', c.style.stroke, STROKE, v => apply(() => { c.style.stroke = v; })));
       row('Width', num(c.style.strokeWidth, n => apply(() => { c.style.strokeWidth = n; }), 1, 20));
       row('Style', select(DASHES, c.style.dash, v => apply(() => { c.style.dash = v; })));
       row('Route', select([['elbow', 'Elbow'], ['straight', 'Straight']], c.route, v => apply(() => { c.route = v as Connector['route']; })));
       section('Label');
       row('Text', input('text', c.label ?? '', v => apply(() => { if (v) c.label = v; else delete c.label; }), { maxLength: 200 }));
-      row('Color', input('color', hex6(c.style.textColor ?? DEFAULT_TEXT_COLOR), v => apply(() => { c.style.textColor = v; })));
+      row('Color', pick('Label', c.style.textColor ?? DEFAULT_TEXT_COLOR, STROKE, v => apply(() => { c.style.textColor = v; })));
       for (const [label, key] of [['Start', 'startArrow'], ['End', 'endArrow']] as const) {
         const a = c[key];
         section(`${label} arrow`);
@@ -304,7 +307,7 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
       const onlyText = all.every(s => s.type === 'text');
       title(sel.size === 1 ? SHAPE_LABELS[first.type] : `${sel.size} nodes`);
       section('Text');
-      row('Color', input('color', hex6(first.style.textColor ?? DEFAULT_TEXT_COLOR), v => apply(() => all.forEach(s => { s.style.textColor = v; }))));
+      row('Color', pick('Text', first.style.textColor ?? DEFAULT_TEXT_COLOR, STROKE, v => apply(() => all.forEach(s => { s.style.textColor = v; }))));
       if (!onlyText) { // a text label draws no box, so the rest would change nothing visible
         section('Appearance');
         if (all.every(s => s.type === 'container')) {
@@ -313,19 +316,8 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
             panelKey = '\0'; draw(); // the Text color row below changes too
           }));
         }
-        const fillWrap = document.createElement('span'); fillWrap.className = 'inline';
-        const none = check(first.style.fill === 'none', () => {});
-        const fillColor = input('color', hex6(first.style.fill), v => apply(() => all.forEach(s => { s.style.fill = v; })));
-        fillColor.disabled = none.checked;
-        none.onchange = () => {
-          fillColor.disabled = none.checked;
-          apply(() => all.forEach(s => { s.style.fill = none.checked ? 'none' : fillColor.value; }));
-          commit();
-        };
-        const noneLabel = document.createElement('span'); noneLabel.textContent = 'None';
-        fillWrap.append(none, noneLabel, fillColor);
-        row('Fill', fillWrap);
-        row('Outline', input('color', hex6(first.style.stroke), v => apply(() => all.forEach(s => { s.style.stroke = v; }))));
+        row('Fill', pick('Fill', first.style.fill, FILL, v => apply(() => all.forEach(s => { s.style.fill = v; }))));
+        row('Outline', pick('Outline', first.style.stroke, STROKE, v => apply(() => all.forEach(s => { s.style.stroke = v; }))));
         row('Width', num(first.style.strokeWidth, n => apply(() => all.forEach(s => { s.style.strokeWidth = n; })), 0, 20));
         row('Style', select(all.every(s => s.type === 'container') ? [['', 'Solid'], ['4 3', 'Dashed']] : DASHES.slice(0, 2), first.style.dash ?? '', v => apply(() => all.forEach(s => { if (v) s.style.dash = v; else delete s.style.dash; }))));
         row('Shadow', check(!!first.style.shadow, on => apply(() => all.forEach(s => { if (on) s.style.shadow = true; else delete s.style.shadow; }))));
@@ -621,4 +613,11 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
   }
 
   draw();
+
+  /** The theme was switched by the user: carry the diagram's swatch colors across, as one undo step. */
+  return {
+    recolor(dark: boolean) {
+      if (recolor(doc, dark)) { panelKey = '\0'; draw(); commit(); } else draw(); // the selection and handles follow the theme either way
+    },
+  };
 }

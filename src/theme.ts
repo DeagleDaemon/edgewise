@@ -12,7 +12,7 @@ function stored(): string | null {
 }
 
 /** Light or dark follows the saved choice, else the system setting. The button switches and remembers it. */
-export function initTheme(button: HTMLButtonElement) {
+export function initTheme(button: HTMLButtonElement, onSwitch?: (dark: boolean) => void) {
   const root = document.documentElement;
   const apply = (dark: boolean) => {
     root.dataset.theme = dark ? 'dark' : 'light';
@@ -25,6 +25,7 @@ export function initTheme(button: HTMLButtonElement) {
   button.onclick = () => {
     const dark = root.dataset.theme !== 'dark';
     apply(dark);
+    onSwitch?.(dark);
     try { localStorage.setItem(KEY, dark ? 'dark' : 'light'); } catch { /* the switch still works for this visit */ }
   };
 }

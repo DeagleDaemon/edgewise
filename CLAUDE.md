@@ -32,5 +32,5 @@ Rules that apply to every change:
 ## Decisions
 
 - The product name is **Edgewise** (decided 23 December 2026), matching the design system. File names are lowercase `edgewise-*`.
-- What is displayed is what is stored. Diagram colors (fill, outline, `textColor`, connector color) are literal values in the document, so a saved, exported or reopened diagram looks exactly as it did on screen, in either theme. Do not add a displayed property that the file format cannot carry. Pan, zoom and selection are editor state and are not saved.
+- What is displayed is what is stored. Diagram colors (fill, outline, `textColor`, connector color) are literal values in the document, so a saved, exported or reopened diagram looks exactly as it did on screen, in either theme. Switching theme swaps every color that is exactly a swatch (`src/swatches.ts`) for its counterpart in the other theme, as one undo step; colors typed by hand have no counterpart and stay. Do not add a displayed property that the file format cannot carry. Pan, zoom and selection are editor state and are not saved.
 - Shapes carry their own text color (`style.textColor`, default the `ink` token `#14213d`), so text can be made light on a dark canvas.

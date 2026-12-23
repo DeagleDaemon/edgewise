@@ -6,9 +6,10 @@ import { newDoc } from './types';
 const palette = document.querySelector<HTMLElement>('#palette')!;
 const theme = document.createElement('button');
 theme.id = 'theme';
-initTheme(theme);
+let editor: ReturnType<typeof createEditor> | undefined;
+initTheme(theme, dark => editor?.recolor(dark));
 
-createEditor(
+editor = createEditor(
   document.querySelector<SVGSVGElement>('#canvas')!,
   palette,
   document.querySelector<HTMLElement>('#props')!,

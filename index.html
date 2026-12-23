@@ -54,7 +54,17 @@
     .row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) 0; border-bottom: var(--stroke-hairline) solid var(--hairline); font: 400 12px/16px var(--font-sans); }
     .row .k { color: var(--muted); }
     .row input[type=number] { width: 64px; }
-    .row input[type=color] { width: 40px; padding: 2px; }
+    /* Color picker: a chip that opens a palette of named swatches and a hex field (design system Button / Inspector). */
+    #props button.swatch-trigger { min-height: 0; width: 40px; height: 28px; padding: 3px; display: grid; place-items: stretch; border-color: var(--hairline); }
+    .chip { border-radius: 4px; border: var(--stroke-hairline) solid var(--hairline); }
+    .chip.none, .sw.none { background: linear-gradient(to top right, transparent calc(50% - 1px), var(--coral) calc(50% - 1px), var(--coral) calc(50% + 1px), transparent calc(50% + 1px)), var(--surface); }
+    .swatch-pop { position: fixed; z-index: 20; padding: var(--space-2); display: flex; flex-direction: column; gap: var(--space-2);
+      background: var(--surface); border: var(--stroke-hairline) solid var(--hairline); border-radius: var(--radius-md); box-shadow: var(--shadow-frame); }
+    .swatch-pop .grid { display: grid; grid-template-columns: repeat(4, 32px); gap: var(--space-2); }
+    .swatch-pop button.sw { min-height: 0; width: 32px; height: 32px; padding: 0; border: var(--stroke-hairline) solid var(--hairline); border-radius: 6px; }
+    .swatch-pop button.sw[aria-pressed="true"] { outline: 2px solid var(--accent-strong); outline-offset: 1px; }
+    .swatch-pop input { width: 100%; box-sizing: border-box; min-height: 32px; }
+    .swatch-pop input[aria-invalid="true"] { border-color: var(--coral); }
     .inline { display: flex; align-items: center; gap: var(--space-2); }
     .actions { display: flex; gap: var(--space-2); margin-top: var(--space-4); }
     #status { margin-left: auto; padding: 2px var(--space-2); border-radius: var(--radius-sm); font: 500 12px/16px var(--font-sans); }
