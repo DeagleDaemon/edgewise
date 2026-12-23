@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # One-time setup of Edgewise on the existing Amazon Linux 2023 instance that already runs Caddy and MySQL for other sites.
-# Caddy serves the built files from /var/www/edgewise/current, but only to signed-in people: it asks the Edgewise service
-# (mcp/, a small Node service on 127.0.0.1:8787) before every page. The same service handles sign-in at /api and the MCP
-# endpoint at /mcp, and keeps accounts in a MySQL database of its own. No port to open. Safe to run again.
+# The Edgewise service (mcp/, a small Node service on 127.0.0.1:8787) is the whole application: it signs people in, serves the
+# built files from /var/www/edgewise/current to signed-in browsers only, and answers the MCP endpoint at /mcp. Accounts are in
+# a MySQL database of its own. Caddy only adds HTTPS and passes every request to it. No port to open. Safe to run again.
 # Order for the first time accounts are introduced: run deploy/deploy.sh first (it builds the service), then this. Run on the server, with DOMAIN's A record pointing at the Elastic IP:
 #   sudo DOMAIN=edgewise.nulldev.co.za ./setup-server.sh
 # Until DOMAIN resolves to this server the Caddy site is not enabled (Caddy would only fail to get a certificate and retry);
@@ -54,7 +54,7 @@ User=edgewise
 EnvironmentFile=/etc/edgewise/env
 WorkingDirectory=/home/edgewise/app/mcp
 ExecStart=$(command -v node) dist/http.js
-Environment=NODE_ENV=production PORT=8787 HOST=127.0.0.1
+Environment=NODE_ENV=production PORT=8787 HOST=127.0.0.1 STATIC_DIR=/var/www/edgewise/current
 Environment="EDGEWISE_FONT=DejaVu Sans" "EDGEWISE_MONO_FONT=DejaVu Sans Mono"
 Restart=on-failure
 RestartSec=2
@@ -77,41 +77,10 @@ mkdir -p /etc/caddy/sites
 cat > /etc/caddy/sites/edgewise.caddy.new <<EOT
 $DOMAIN {
 	encode gzip
-	header {
-		X-Content-Type-Options nosniff
-		Referrer-Policy strict-origin-when-cross-origin
-		X-Frame-Options DENY
+	request_body {
+		max_size 128KB
 	}
-	root * /var/www/edgewise/current
-	handle /mcp {
-		request_body {
-			max_size 128KB
-		}
-		reverse_proxy 127.0.0.1:8787
-	}
-	handle /api/* {
-		request_body {
-			max_size 16KB
-		}
-		reverse_proxy 127.0.0.1:8787
-	}
-	# The sign-in page is the only page served to someone who is not signed in.
-	handle /login {
-		rewrite * /login.html
-		header Cache-Control "no-cache"
-		file_server
-	}
-	# Every other file: the service says yes (200) or sends the visitor to /login. If the service is down nobody gets in.
-	handle {
-		forward_auth 127.0.0.1:8787 {
-			uri /api/auth
-		}
-		@assets path /assets/*
-		header @assets Cache-Control "public, max-age=31536000, immutable"
-		@page not path /assets/*
-		header @page Cache-Control "no-cache"
-		file_server
-	}
+	reverse_proxy 127.0.0.1:8787
 }
 EOT
 

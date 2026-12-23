@@ -1,10 +1,12 @@
-// The public server: accounts, sign-in and the MCP endpoint, behind a reverse proxy that adds TLS.
+// The whole application: accounts, sign-in, the MCP endpoint and the app's own files, behind a reverse proxy that only adds TLS.
 //   /api/login, /api/logout, /api/me, /api/password, /api/tokens   sign in with a session cookie
-//   /api/auth                                                       the proxy asks this before serving any page of the app
 //   /mcp                                                            Streamable HTTP, needs an access token (Authorization: Bearer ...)
-// Stateless and file-free. Diagram code, passwords and tokens are never logged.
+//   everything else                                                 the built app, served only to a signed-in browser (/login is the one public page)
+// The MCP tools are file-free. Diagram code, passwords and tokens are never logged.
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { readFile, stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { extname, resolve, sep } from 'node:path';
 import { checkPassword, hashPassword, newSecret, normalizeEmail, passwordProblem, sha256 } from './auth';
 import type { Store, User } from './store';
 import { buildServer } from './tools';
@@ -13,6 +15,8 @@ export interface AppOptions {
   store: Store;
   /** The site's own origin, for example https://edgewise.example. Requests that change things must come from it. */
   publicOrigin: string;
+  /** The built app (vite's dist). Served only to signed-in browsers; without it the server has no pages. */
+  staticDir?: string;
   secureCookies?: boolean;
   burst?: number; perMin?: number; allPerMin?: number; // request limits per client address, then across everyone
 }
@@ -52,7 +56,7 @@ export function createApp(o: AppOptions): Server {
   const clientIp = (req: IncomingMessage) => String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim();
 
   const send = (res: ServerResponse, code: number, body: unknown, headers: Record<string, string | number | string[]> = {}) =>
-    res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers }).end(JSON.stringify(body));
+    res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...headers }).end(JSON.stringify(body));
   const fail = (res: ServerResponse, code: number, error: string, headers?: Record<string, string | number | string[]>) => send(res, code, { error }, headers);
   const rpcError = (res: ServerResponse, code: number, message: string, headers?: Record<string, string | number | string[]>) =>
     send(res, code, { jsonrpc: '2.0', error: { code: -32000, message }, id: null }, headers);
@@ -74,6 +78,7 @@ export function createApp(o: AppOptions): Server {
     if (!token) return undefined;
     const hash = sha256(token), hit = sessionCache.get(hash);
     if (hit && hit.until > Date.now()) return { user: hit.user, hash };
+    if (limited('s:' + clientIp(req))) return undefined; // guessing cookies is limited like guessing passwords
     const user = await store.sessionUser(hash);
     if (!user) return undefined;
     sessionCache.set(hash, { user, until: Date.now() + 30_000 }); // a disabled account stays signed in for at most this long
@@ -85,10 +90,6 @@ export function createApp(o: AppOptions): Server {
 
   async function api(req: IncomingMessage, res: ServerResponse, path: string) {
     const method = req.method ?? 'GET';
-    if (path === '/api/auth') { // the proxy's question before it serves a page
-      const s = await sessionUser(req);
-      return s ? res.writeHead(200, { 'cache-control': 'no-store' }).end() : res.writeHead(302, { location: '/login', 'cache-control': 'no-store' }).end();
-    }
     if (method !== 'GET' && !sameOrigin(req)) return fail(res, 403, 'This request did not come from the site.');
     const hasBody = method === 'POST';
     if (hasBody && !String(req.headers['content-type'] ?? '').startsWith('application/json')) return fail(res, 415, 'Send JSON.');
@@ -173,16 +174,46 @@ export function createApp(o: AppOptions): Server {
     } finally { busy--; }
   }
 
+  const TYPES: Record<string, string> = {
+    '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json',
+    '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.map': 'application/json',
+  };
+  const PAGE_HEADERS = { 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'strict-origin-when-cross-origin' };
+  const redirect = (res: ServerResponse, to: string) => res.writeHead(302, { location: to, 'cache-control': 'no-store', ...PAGE_HEADERS }).end();
+
+  /** The app's files. Nothing is read from disk before the session is checked, so a signed-out visitor learns nothing about what exists. */
+  async function pages(req: IncomingMessage, res: ServerResponse, path: string) {
+    if (!o.staticDir) return send(res, 404, { error: 'Not found' });
+    if (req.method !== 'GET' && req.method !== 'HEAD') return fail(res, 405, 'Method not allowed.', { allow: 'GET, HEAD' });
+    const signedIn = !!(await sessionUser(req));
+    const login = path === '/login';
+    if (login && signedIn) return redirect(res, '/');
+    if (!login && !signedIn) return redirect(res, '/login');
+    let rel: string;
+    try { rel = login ? '/login.html' : decodeURIComponent(path); } catch { return fail(res, 400, 'Bad address.'); }
+    const root = resolve(o.staticDir);
+    let file = resolve(root, '.' + rel);
+    if (rel.includes('\0') || (file !== root && !file.startsWith(root + sep))) return fail(res, 404, 'Not found.');
+    try { if ((await stat(file)).isDirectory()) file = resolve(file, 'index.html'); } catch { return fail(res, 404, 'Not found.'); }
+    let data: Buffer;
+    try { data = await readFile(file); } catch { return fail(res, 404, 'Not found.'); }
+    const immutable = file.startsWith(resolve(root, 'assets') + sep);
+    res.writeHead(200, {
+      'content-type': TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream', 'content-length': data.length, ...PAGE_HEADERS,
+      'cache-control': immutable ? 'private, max-age=31536000, immutable' : 'no-cache',
+    }).end(req.method === 'HEAD' ? undefined : data);
+  }
+
   const http = createServer(async (req, res) => {
     try {
       const path = (req.url ?? '').split('?')[0];
       if (path === '/healthz') return send(res, 200, { ok: true });
       if (path === '/mcp') return await mcp(req, res);
       if (path.startsWith('/api/')) {
-        if (limited('ip:' + clientIp(req)) && path !== '/api/auth') return fail(res, 429, 'Too many requests. Wait a little and try again.', { 'retry-after': 5 });
+        if (limited('ip:' + clientIp(req))) return fail(res, 429, 'Too many requests. Wait a little and try again.', { 'retry-after': 5 });
         return await api(req, res, path);
       }
-      return send(res, 404, { error: 'Not found' });
+      return await pages(req, res, path);
     } catch (e) {
       const status = (e as { status?: number }).status ?? 500;
       const message = status === 413 ? 'The request is too large.' : status === 400 ? 'The request is not valid JSON.' : 'Something went wrong.';

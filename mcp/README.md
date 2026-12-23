@@ -4,7 +4,7 @@ Lets Claude Code (or any MCP client) write a diagram as code and get back a diag
 
 ## Use the public server
 
-The public server needs an Edgewise account, as does the whole app. Accounts are made by an administrator (`deploy/admin.sh <ssh-host> create-user <email>`); nobody can sign themselves up.
+The public server needs an Edgewise account, as does the whole app (the service itself checks the sign-in, so it holds wherever it runs). Accounts are made by an administrator (`deploy/admin.sh <ssh-host> create-user <email>`); nobody can sign themselves up.
 
 1. Sign in at `https://edgewise.nulldev.co.za`, open Account (the person icon in the top bar) and create an access token. The dialog shows the full command once:
 

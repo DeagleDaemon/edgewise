@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -9,10 +12,16 @@ import { memoryStore } from '../dist/store.js';
 const ORIGIN = 'https://edgewise.test', PW = 'correct horse battery';
 const store = memoryStore();
 let srv, base, ip = 0;
+const site = mkdtempSync(join(tmpdir(), 'ew-site-'));
+mkdirSync(join(site, 'public', 'assets'), { recursive: true });
+writeFileSync(join(site, 'secret.txt'), 'outside the site');
+writeFileSync(join(site, 'public', 'index.html'), '<title>the app</title>');
+writeFileSync(join(site, 'public', 'login.html'), '<title>sign in</title>');
+writeFileSync(join(site, 'public', 'assets', 'a.js'), 'console.log(1)');
 const fresh = () => `198.51.100.${++ip}`; // each test is a different client address, so one test's tries do not limit another
 before(async () => {
   await store.createUser('ann@example.com', await hashPassword(PW));
-  srv = createApp({ store, publicOrigin: ORIGIN, secureCookies: false, burst: 200, perMin: 6000 });
+  srv = createApp({ store, publicOrigin: ORIGIN, staticDir: join(site, 'public'), secureCookies: false, burst: 200, perMin: 6000 });
   await new Promise(r => srv.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${srv.address().port}`;
 });
@@ -28,12 +37,33 @@ const login = async (email = 'ann@example.com', password = PW, from) => {
   return { r, cookie: r.headers.get('set-cookie')?.split(';')[0] };
 };
 
-test('the proxy check redirects to /login without a session and passes with one', async () => {
-  const no = await req('/api/auth', { method: 'GET', origin: null });
-  assert.equal(no.status, 302); assert.equal(no.headers.get('location'), '/login');
+test('the app itself is closed: every page redirects to /login until you sign in', async () => {
+  for (const p of ['/', '/index.html', '/assets/a.js', '/anything', '/../secret.txt', '/%2e%2e/secret.txt', '/login.html']) {
+    const r = await req(p, { method: 'GET', origin: null });
+    assert.equal(r.status, 302, p); assert.equal(r.headers.get('location'), '/login', p);
+    assert.equal(await r.text(), '', p);
+  }
+  assert.equal((await req('/', { method: 'GET', origin: null, headers: { cookie: 'ew_session=nope' } })).status, 302);
+  assert.equal((await req('/', { method: 'HEAD', origin: null })).status, 302);
+});
+test('/login is the one public page, and sends a signed-in browser on to the app', async () => {
+  const r = await req('/login', { method: 'GET', origin: null });
+  assert.equal(r.status, 200); assert.equal(await r.text(), '<title>sign in</title>');
+  assert.equal(r.headers.get('x-frame-options'), 'DENY'); assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
   const { cookie } = await login();
-  assert.equal((await req('/api/auth', { method: 'GET', origin: null, headers: { cookie } })).status, 200);
-  assert.equal((await req('/api/auth', { method: 'GET', origin: null, headers: { cookie: 'ew_session=nope' } })).status, 302);
+  const again = await req('/login', { method: 'GET', origin: null, headers: { cookie } });
+  assert.equal(again.status, 302); assert.equal(again.headers.get('location'), '/');
+});
+test('once signed in the app is served, and nothing outside its folder is', async () => {
+  const { cookie } = await login(), get = p => req(p, { method: 'GET', origin: null, headers: { cookie } });
+  const home = await get('/');
+  assert.equal(home.status, 200); assert.equal(await home.text(), '<title>the app</title>'); assert.equal(home.headers.get('cache-control'), 'no-cache');
+  const js = await get('/assets/a.js');
+  assert.equal(js.status, 200); assert.match(js.headers.get('content-type'), /javascript/); assert.match(js.headers.get('cache-control'), /immutable/);
+  for (const p of ['/missing.html', '/%2e%2e/secret.txt', '/..%2fsecret.txt', '/assets/..%2f..%2fsecret.txt', '/%00', '/%zz']) assert.ok([400, 404].includes((await get(p)).status), p);
+  assert.equal((await req('/', { body: {}, headers: { cookie } })).status, 405);
+  await req('/api/logout', { body: {}, headers: { cookie } });
+  assert.equal((await req('/', { method: 'GET', origin: null, headers: { cookie } })).status, 302); // signed out means closed again
 });
 test('sign-in sets a locked-down cookie and says the same thing for a wrong email and a wrong password', async () => {
   const { r, cookie } = await login();
@@ -148,7 +178,7 @@ test('with a token, a real MCP client gets the file-free tools', async () => {
 test('only POST on /mcp, no browsers, JSON only, bounded bodies', async () => {
   const { token } = await makeToken(), auth = { authorization: `Bearer ${token}` };
   assert.equal((await req('/mcp', { method: 'GET', origin: null })).status, 405);
-  assert.equal((await req('/nope', { method: 'GET', origin: null })).status, 404);
+  assert.equal((await req('/nope', { method: 'GET', origin: null })).status, 302); // signed out: even a missing page only says go to /login
   assert.equal((await req('/healthz', { method: 'GET', origin: null })).status, 200);
   assert.equal((await req('/mcp', { body: {}, origin: 'https://evil.example', headers: auth })).status, 403);
   assert.equal((await req('/mcp', { body: 'x', origin: null, headers: { ...auth, 'content-type': 'text/plain' } })).status, 415);
