@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>EdgeWise</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700&family=Instrument+Sans:wght@400;500;600&display=swap" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/monaspace-neon/500.css" />
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; height: 100vh; display: grid; grid-template-columns: 160px 1fr 224px; grid-template-rows: 48px 1fr;
+      font: 400 14px/20px var(--font-sans); color: var(--ink); background: var(--paper); }
+    header, #palette, #props { background: var(--surface); }
+    header { grid-column: 1 / 4; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3); border-bottom: var(--stroke-hairline) solid var(--hairline); }
+    header h1 { font: 700 18px/24px var(--font-display); letter-spacing: -0.01em; margin: 0 var(--space-3) 0 0; }
+    #palette { padding: var(--space-2); border-right: var(--stroke-hairline) solid var(--hairline); display: flex; flex-direction: column; gap: 6px; overflow: auto; }
+    #props { padding: var(--space-3); border-left: var(--stroke-hairline) solid var(--hairline); display: flex; flex-direction: column; gap: var(--space-2); overflow: auto; }
+    #props h2 { font: 500 11px/16px var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; margin: 0; color: var(--muted); }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: var(--space-2); }
+    .row input[type=number] { width: 64px; }
+    button, input, select { font: inherit; color: var(--ink); background: var(--surface); border: var(--stroke-hairline) solid var(--hairline); border-radius: var(--radius-md); padding: 4px var(--space-2); }
+    button { text-align: left; padding: 6px var(--space-3); touch-action: none; transition: background 120ms ease-out; }
+    #status { margin-left: auto; padding: 2px var(--space-2); border-radius: var(--radius-sm); }
+    #status.error { background: var(--coral-tint); }
+    button:disabled { opacity: .4; }
+    button:not(:disabled):hover { background: var(--accent-tint); }
+    :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+    #canvas { touch-action: none; user-select: none; width: 100%; height: 100%; background: var(--paper); display: block; }
+  </style>
+</head>
+<body>
+  <header><h1>EdgeWise</h1><button id="undo" title="Undo (Ctrl/Cmd+Z)">Undo</button><button id="redo" title="Redo (Shift+Ctrl/Cmd+Z)">Redo</button><button id="open" title="Open a saved diagram (Ctrl/Cmd+O)">Open</button><button id="save" title="Save as JSON (Ctrl/Cmd+S)">Save</button><select id="bg" title="Export background" aria-label="Export background"><option value="#ffffff">White</option><option value="">Transparent</option><option value="#fcfbf9">Paper</option></select><button id="export-svg">Export SVG</button><button id="export-png">Export PNG</button><input type="file" id="file" accept=".json,application/json" hidden /><label><input type="checkbox" id="snap" checked /> Snap to grid</label><span id="status" role="status"></span></header>
+  <nav id="palette"></nav>
+  <svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
+  <aside id="props"></aside>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
