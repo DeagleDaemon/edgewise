@@ -39,4 +39,4 @@ Relative paths start in the folder Claude Code was launched from. Only `.json`, 
 
 ## Fonts in PNG
 
-The PNG is drawn with system fonts (the app's export does not embed web fonts either). The server asks for Helvetica and Menlo; on Linux set `EDGEWISE_FONT` and `EDGEWISE_MONO_FONT` to families that are installed, for example `DejaVu Sans` and `DejaVu Sans Mono`.
+The PNG is drawn with system fonts (the app's export does not embed web fonts either). The server asks for Helvetica and Menlo; on Linux it loads DejaVu Sans from `/usr/share/fonts` if present. Otherwise set `EDGEWISE_FONT` and `EDGEWISE_MONO_FONT` to installed families, or `EDGEWISE_FONT_FILES` to a comma-separated list of font files.
