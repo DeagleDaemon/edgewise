@@ -9,9 +9,32 @@ export const SIZES: Record<ShapeType, [number, number]> = {
 // Stored colors are literal, so new things take the palette of the theme they are made in
 // (readable on that canvas). They are not recolored if the theme changes later.
 const PALETTE = {
-  light: { line: '#7a8194', ink: '#14213d', accent: '#00758f', tint: '#d4f4fa8c' },
-  dark: { line: '#8a93a8', ink: '#edebe4', accent: '#22d3ee', tint: '#0b3a448c' },
+  light: { line: '#7a8194', ink: '#14213d' },
+  dark: { line: '#8a93a8', ink: '#edebe4' },
 };
+
+/** A container's category colors from the design system: the full color for outline and label, its tint (55% opaque) for the fill. */
+export const CATEGORIES = [['cyan', 'Cyan'], ['violet', 'Violet'], ['green', 'Green'], ['amber', 'Amber'], ['coral', 'Coral']] as const;
+export type Category = (typeof CATEGORIES)[number][0];
+const CAT: Record<'light' | 'dark', Record<Category, [string, string]>> = { // [color, tint]
+  light: { cyan: ['#00758f', '#d4f4fa'], violet: ['#5b4bdb', '#e8e5ff'], green: ['#218a4f', '#dcf3e4'], amber: ['#b7791f', '#fbebcb'], coral: ['#e8431f', '#fde3db'] },
+  dark: { cyan: ['#22d3ee', '#0b3a44'], violet: ['#a79bff', '#2a2559'], green: ['#5ad18b', '#14382a'], amber: ['#f2b84b', '#3e3016'], coral: ['#ff7a5c', '#43211a'] },
+};
+export function containerColors(cat: Category, dark: boolean): { fill: string; stroke: string; textColor: string } {
+  const [color, tint] = CAT[dark ? 'dark' : 'light'][cat];
+  return { fill: tint + '8c', stroke: color, textColor: color };
+}
+/** Which category a container's outline belongs to, in either theme, or '' if it was colored by hand. */
+export function containerCategory(stroke: string): Category | '' {
+  for (const t of ['light', 'dark'] as const) for (const [c] of CATEGORIES) if (CAT[t][c][0] === stroke) return c;
+  return '';
+}
+
+/** Containers go behind everything, larger ones behind smaller, so a nested container is drawn and clicked above the one around it. */
+export const orderShapes = (shapes: Shape[]): Shape[] => [
+  ...shapes.filter(s => s.type === 'container').sort((a, b) => b.w * b.h - a.w * a.h),
+  ...shapes.filter(s => s.type !== 'container'),
+];
 
 /** A new shape centred on (cx, cy). Nodes start with no fill, no icon and no shadow. */
 export function newShape(type: ShapeType, id: string, cx: number, cy: number, snap: (v: number) => number, dark: boolean): Shape {
@@ -19,7 +42,7 @@ export function newShape(type: ShapeType, id: string, cx: number, cy: number, sn
   const [w, h] = SIZES[type];
   const base = { id, type, x: snap(cx - w / 2), y: snap(cy - h / 2), w, h };
   if (type === 'container') {
-    return { ...base, text: 'Group', style: { fill: c.tint, stroke: c.accent, strokeWidth: 1, textColor: c.accent, dash: '4 3' } };
+    return { ...base, text: 'Group', style: { ...containerColors('cyan', dark), strokeWidth: 1, dash: '4 3' } };
   }
   return { ...base, text: type === 'text' ? 'Text' : '', style: { fill: 'none', stroke: c.line, strokeWidth: 1.5, textColor: c.ink } };
 }

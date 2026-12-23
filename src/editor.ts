@@ -4,7 +4,7 @@ import { pngBlob, svgString } from './export';
 import { parseDoc, serialize } from './file';
 import { History } from './history';
 import { connectorD, labelPoint, point, render, routePoints } from './render';
-import { newConnector, newShape } from './defaults';
+import { CATEGORIES, containerCategory, containerColors, newConnector, newShape, orderShapes, type Category } from './defaults';
 import { ICONS } from './icons';
 import { PORTS, SHAPE_LABELS } from './shapes';
 import { isDark } from './theme';
@@ -140,9 +140,7 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
   fileInput.onchange = () => { const f = fileInput.files?.[0]; if (f) void openFile(f); fileInput.value = ''; };
 
   /** Containers sit behind everything, so they never hide the nodes inside them or catch connector drops meant for those nodes. */
-  function containersFirst() {
-    doc.shapes = [...doc.shapes.filter(s => s.type === 'container'), ...doc.shapes.filter(s => s.type !== 'container')];
-  }
+  function containersFirst() { doc.shapes = orderShapes(doc.shapes); }
   let pastes = 0; // each paste of the same copy steps further from the original
   function insert(clip: Clip) {
     const p = instantiate(clip, 16 * ++pastes);
@@ -309,6 +307,12 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
       row('Color', input('color', hex6(first.style.textColor ?? DEFAULT_TEXT_COLOR), v => apply(() => all.forEach(s => { s.style.textColor = v; }))));
       if (!onlyText) { // a text label draws no box, so the rest would change nothing visible
         section('Appearance');
+        if (all.every(s => s.type === 'container')) {
+          row('Color', select(CATEGORIES.map(([v, l]): [string, string] => [v, l]), containerCategory(first.style.stroke), v => {
+            all.forEach(s => Object.assign(s.style, containerColors(v as Category, isDark())));
+            panelKey = '\0'; draw(); // the Text color row below changes too
+          }));
+        }
         const fillWrap = document.createElement('span'); fillWrap.className = 'inline';
         const none = check(first.style.fill === 'none', () => {});
         const fillColor = input('color', hex6(first.style.fill), v => apply(() => all.forEach(s => { s.style.fill = v; })));
@@ -323,7 +327,7 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
         row('Fill', fillWrap);
         row('Outline', input('color', hex6(first.style.stroke), v => apply(() => all.forEach(s => { s.style.stroke = v; }))));
         row('Width', num(first.style.strokeWidth, n => apply(() => all.forEach(s => { s.style.strokeWidth = n; })), 0, 20));
-        row('Style', select(DASHES.slice(0, 2), first.style.dash ?? '', v => apply(() => all.forEach(s => { if (v) s.style.dash = v; else delete s.style.dash; }))));
+        row('Style', select(all.every(s => s.type === 'container') ? [['', 'Solid'], ['4 3', 'Dashed']] : DASHES.slice(0, 2), first.style.dash ?? '', v => apply(() => all.forEach(s => { if (v) s.style.dash = v; else delete s.style.dash; }))));
         row('Shadow', check(!!first.style.shadow, on => apply(() => all.forEach(s => { if (on) s.style.shadow = true; else delete s.style.shadow; }))));
       }
       if (all.every(s => s.type === 'rect' || s.type === 'rounded')) {
@@ -531,6 +535,7 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
         doc.connectors = doc.connectors.filter(x => x !== c); // a click on a port, not a drag
       } else selConn = c.id;
     }
+    if (drag?.kind === 'resize') containersFirst(); // a container grown around another goes behind it
     drag = null; marquee = null; guides = [];
     draw(); commit(); // no-op gestures (click, marquee, pan) leave the state unchanged and record nothing
     if (editLine) editLabel(editLine);

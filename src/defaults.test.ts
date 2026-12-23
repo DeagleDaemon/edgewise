@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { SIZES, newConnector, newShape } from './defaults';
+import { CATEGORIES, SIZES, containerCategory, containerColors, newConnector, newShape, orderShapes } from './defaults';
 import { SHAPE_LABELS } from './shapes';
 import type { ShapeType } from './types';
 import { validConnector, validShape } from './validate';
@@ -36,4 +36,20 @@ test('a container is a dashed accent frame with a faint tint and a label', () =>
   const c = newShape('container', 'a', 0, 0, snap, false);
   expect(c.style).toMatchObject({ fill: '#d4f4fa8c', stroke: '#00758f', strokeWidth: 1, dash: '4 3' });
   expect(c.text).toBe('Group');
+});
+
+test('a container takes a category color and it is recognised again in either theme', () => {
+  for (const dark of [false, true]) for (const [c] of CATEGORIES) {
+    const col = containerColors(c, dark);
+    expect(containerCategory(col.stroke)).toBe(c);
+    expect(validShape({ ...newShape('container', 'k', 0, 0, snap, dark), style: { ...col, strokeWidth: 1, dash: '4 3' } })).toBe(true);
+  }
+  expect(containerCategory('#123456')).toBe('');
+  expect(newShape('container', 'k', 0, 0, snap, false).style.stroke).toBe(containerColors('cyan', false).stroke);
+});
+test('containers are ordered behind other shapes, larger ones behind smaller', () => {
+  const big = { ...newShape('container', 'big', 0, 0, snap, false), w: 400, h: 300 };
+  const small = { ...newShape('container', 'small', 0, 0, snap, false), w: 100, h: 80 };
+  const node = newShape('rect', 'n', 0, 0, snap, false);
+  expect(orderShapes([node, small, big]).map(s => s.id)).toEqual(['big', 'small', 'n']);
 });
