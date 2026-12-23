@@ -36,7 +36,8 @@ export interface Connector {
   from: End;
   to: End;
   route: 'straight' | 'elbow';
-  style: { stroke: string; strokeWidth: number; dash: string };
+  style: { stroke: string; strokeWidth: number; dash: string; textColor?: string };
+  label?: string; // text on the line; the line is cut behind it
   startArrow: Arrow;
   endArrow: Arrow;
 }

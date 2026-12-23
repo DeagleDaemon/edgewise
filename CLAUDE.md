@@ -6,6 +6,8 @@ A diagram editor: shapes, connectors with configurable arrows, drag and drop, a 
 
 The design system lives in the folder `/Users/hannoa/www/designs/edgewise` (the older artifact "Edgewise design system" is stale, ignore it). Read its `README.md`, `tokens.json` and component READMEs before any UI work and treat them as the source of truth. `src/tokens.css` is a copy of its tokens: update it from the folder, never the other way round. If the folder and this file disagree, the folder wins, except for the decisions below, which were made on 23 December 2026 and written back into the folder.
 
+**Keep in sync:** the folder and the "Edgewise design system" artifact (slug `9a3aee3f-55e0-4f52-a2d8-efcc5a42eec6`, files under `project/`) must always match. Any change to one is made to the other in the same piece of work, then compare hashes of both sides and report any difference.
+
 Decisions: three-column layout kept. Nodes have no fill by default; the icon chip, fill, dashed outline and shadow are optional per node. Node default 120x40 with a 1.5px outline. Both group kinds exist: the selection group (Ctrl/Cmd+G) and the Container shape. Edges default to elbow with an open arrowhead; straight, other arrowheads and dotted are allowed options. Spelling is "color".
 
 Rules that apply to every change:

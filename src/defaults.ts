@@ -27,7 +27,7 @@ export function newShape(type: ShapeType, id: string, cx: number, cy: number, sn
 export function newConnector(id: string, from: End, to: End, dark: boolean): Connector {
   return {
     id, from, to, route: 'elbow',
-    style: { stroke: (dark ? PALETTE.dark : PALETTE.light).line, strokeWidth: 1.5, dash: '' },
+    style: { stroke: (dark ? PALETTE.dark : PALETTE.light).line, strokeWidth: 1.5, dash: '', textColor: (dark ? PALETTE.dark : PALETTE.light).ink },
     startArrow: { type: 'none', size: 12 }, endArrow: { type: 'open', size: 12 },
   };
 }

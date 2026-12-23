@@ -3,7 +3,7 @@ import { buildClip, instantiate, parseClip, type Clip } from './clipboard';
 import { pngBlob, svgString } from './export';
 import { parseDoc, serialize } from './file';
 import { History } from './history';
-import { connectorD, point, render } from './render';
+import { connectorD, labelPoint, point, render, routePoints } from './render';
 import { newConnector, newShape } from './defaults';
 import { ICONS } from './icons';
 import { PORTS, SHAPE_LABELS } from './shapes';
@@ -37,6 +37,7 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
   let guides: GuideLine[] = [];
   let space = false;
   let lastDown = { t: 0, x: 0, y: 0 };
+  let editConn: string | null = null; // a double press on a line opens its label editor on release
   let editAfter: string | null = null; // a double press on a shape opens its text editor on release
   let panelKey = '\0';
 
@@ -111,8 +112,16 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
       setStatus("Couldn't export. The browser couldn't draw the image.", true);
     }
   }
-  document.querySelector<HTMLButtonElement>('#export-svg')!.onclick = exportSvg;
-  document.querySelector<HTMLButtonElement>('#export-png')!.onclick = () => void exportPng();
+  const exportBtn = document.querySelector<HTMLButtonElement>('#export')!, exportMenu = document.querySelector<HTMLElement>('#export-menu')!;
+  const setMenu = (open: boolean, refocus = false) => {
+    exportMenu.hidden = !open; exportBtn.setAttribute('aria-expanded', String(open));
+    if (open) exportMenu.querySelector<HTMLButtonElement>('button')!.focus(); else if (refocus) exportBtn.focus();
+  };
+  exportBtn.onclick = () => setMenu(!!exportMenu.hidden);
+  exportMenu.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); setMenu(false, true); } };
+  document.addEventListener('pointerdown', e => { if (!exportMenu.hidden && !(e.target as Node).parentElement?.closest('.menu')) setMenu(false); });
+  document.querySelector<HTMLButtonElement>('#export-svg')!.onclick = () => { setMenu(false, true); exportSvg(); };
+  document.querySelector<HTMLButtonElement>('#export-png')!.onclick = () => { setMenu(false, true); void exportPng(); };
   async function openFile(f: File) {
     if (f.size > 10_000_000) { setStatus("Couldn't open that file. It is over 10 MB.", true); return; }
     const r = parseDoc(await f.text());
@@ -193,7 +202,7 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
     const sc = selConn ? doc.connectors.find(c => c.id === selConn) : undefined;
     const scd = sc && connectorD(doc, sc);
     if (sc && scd) {
-      h += `<path d="${scd}" fill="none" stroke="${BLUE}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"${sc.style.dash ? ` stroke-dasharray="${sc.style.dash}"` : ''} pointer-events="none"/>`; // stroke-bold in accent-strong
+      h += `<path d="${scd}" fill="none" stroke="${BLUE}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"${sc.label ? ` mask="url(#k-${sc.id})"` : ''}${sc.style.dash ? ` stroke-dasharray="${sc.style.dash}"` : ''} pointer-events="none"/>`; // stroke-bold in accent-strong
     }
     for (const gid of new Set([...sel].map(id => shape(id).groupId).filter(Boolean))) {
       const ms = doc.shapes.filter(s => s.groupId === gid), p = 4 / k;
@@ -283,6 +292,9 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
       row('Width', num(c.style.strokeWidth, n => apply(() => { c.style.strokeWidth = n; }), 1, 20));
       row('Style', select(DASHES, c.style.dash, v => apply(() => { c.style.dash = v; })));
       row('Route', select([['elbow', 'Elbow'], ['straight', 'Straight']], c.route, v => apply(() => { c.route = v as Connector['route']; })));
+      section('Label');
+      row('Text', input('text', c.label ?? '', v => apply(() => { if (v) c.label = v; else delete c.label; }), { maxLength: 200 }));
+      row('Color', input('color', hex6(c.style.textColor ?? DEFAULT_TEXT_COLOR), v => apply(() => { c.style.textColor = v; })));
       for (const [label, key] of [['Start', 'startArrow'], ['End', 'endArrow']] as const) {
         const a = c[key];
         section(`${label} arrow`);
@@ -354,6 +366,30 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
     i.focus(); i.select();
   }
 
+  function editLabel(id: string) {
+    const c = conn(id), pts = routePoints(doc, c);
+    if (!pts) return;
+    const m = labelPoint(pts), r = svg.getBoundingClientRect(), k = view.k, w = 160;
+    const i = document.createElement('input');
+    i.value = c.label ?? ''; i.maxLength = 200; i.placeholder = 'Label';
+    Object.assign(i.style, {
+      position: 'fixed', left: r.left + view.x + m.x * k - (w * k) / 2 + 'px', top: r.top + view.y + m.y * k - 12 * k + 'px',
+      width: w * k + 'px', height: 24 * k + 'px', font: `${12 * k}px sans-serif`, textAlign: 'center',
+      border: `2px solid ${BLUE}`, boxSizing: 'border-box', zIndex: '10', background: 'var(--surface)', color: 'var(--ink)',
+    });
+    let done = false;
+    const finish = (save: boolean) => {
+      if (done) return;
+      done = true;
+      if (save) { if (i.value) c.label = i.value; else delete c.label; panelKey = '\0'; draw(); commit(); } // the panel's Label field must show the new text
+      i.remove();
+    };
+    i.onkeydown = e => { if (e.key === 'Enter') finish(true); if (e.key === 'Escape') finish(false); };
+    i.onblur = () => finish(true);
+    document.body.append(i);
+    i.focus(); i.select();
+  }
+
   function addShape(type: ShapeType, cx: number, cy: number) {
     const s = newShape(type, crypto.randomUUID(), cx, cy, snap, isDark());
     doc.shapes.push(s);
@@ -384,7 +420,7 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
     // Browsers drop click and dblclick here (each press re-renders the pressed element away), so detect a double press ourselves.
     const dbl = e.timeStamp - lastDown.t < 400 && Math.hypot(e.clientX - lastDown.x, e.clientY - lastDown.y) < 5;
     lastDown = { t: e.timeStamp, x: e.clientX, y: e.clientY };
-    editAfter = null;
+    editAfter = null; editConn = null;
     const t = e.target as Element, p = world(e);
 
     const endName = t.getAttribute('data-end') as 'from' | 'to' | null;
@@ -407,7 +443,7 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
       return;
     }
     const cid = t.getAttribute('data-conn');
-    if (cid) { sel.clear(); selConn = cid; drag = null; draw(); return; }
+    if (cid) { sel.clear(); selConn = cid; drag = null; if (dbl) editConn = cid; draw(); return; }
 
     selConn = null;
     const g = t.closest('#diagram g[data-id]');
@@ -487,6 +523,7 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
   const end = () => {
     const edit = drag?.kind === 'move' && !drag.moved ? editAfter : null;
     editAfter = null;
+    const editLine = editConn; editConn = null;
     if (drag?.kind === 'move' && !drag.moved && !drag.shift) sel = expand([drag.clicked]); // plain click narrows to the group
     if (drag?.kind === 'connect') {
       const c = conn(drag.id), a = point(doc, c.from)!, b = point(doc, c.to)!;
@@ -496,6 +533,7 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
     }
     drag = null; marquee = null; guides = [];
     draw(); commit(); // no-op gestures (click, marquee, pan) leave the state unchanged and record nothing
+    if (editLine) editLabel(editLine);
     if (edit) editText(edit); // after the release, so the browser's focus change doesn't close it at once
   };
   svg.addEventListener('pointerup', end);

@@ -35,5 +35,6 @@ export function validConnector(v: unknown): v is Connector {
   const st = v.style;
   return id(v.id) && validEnd(v.from) && validEnd(v.to) && (v.route === 'straight' || v.route === 'elbow')
     && color(st.stroke) && num(st.strokeWidth) && st.strokeWidth >= 0 && dash(st.dash)
+    && (st.textColor === undefined || color(st.textColor)) && (v.label === undefined || (typeof v.label === 'string' && v.label.length <= 200))
     && validArrow(v.startArrow) && validArrow(v.endArrow);
 }
