@@ -13,8 +13,8 @@ import { buildServer } from './tools';
 
 export interface AppOptions {
   store: Store;
-  /** The site's own origin, for example https://edgewise.example. Requests that change things must come from it. */
-  publicOrigin: string;
+  /** The site's own origin, for example https://edgewise.example (or several, for local development). Requests that change things must come from it. */
+  publicOrigin: string | string[];
   /** The built app (vite's dist). Served only to signed-in browsers; without it the server has no pages. */
   staticDir?: string;
   secureCookies?: boolean;
@@ -86,7 +86,8 @@ export function createApp(o: AppOptions): Server {
   }
 
   /** Requests from a page must come from the site itself, so another site cannot make a signed-in browser change things. */
-  const sameOrigin = (req: IncomingMessage) => req.headers.origin === o.publicOrigin;
+  const origins = [o.publicOrigin].flat();
+  const sameOrigin = (req: IncomingMessage) => origins.includes(String(req.headers.origin));
 
   async function api(req: IncomingMessage, res: ServerResponse, path: string) {
     const method = req.method ?? 'GET';
