@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { Resvg } from '@resvg/resvg-js';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, extname, resolve } from 'node:path';
 import { z } from 'zod';
@@ -29,12 +30,17 @@ function target(path: string, ext: string[]): string {
 const problems = (errors: { line: number; message: string }[]) => errors.map(e => `Line ${e.line}: ${e.message}`).join('\n');
 const summary = (d: Doc) => `${d.shapes.filter(s => s.type !== 'container' && s.type !== 'text').length} nodes, ${d.shapes.filter(s => s.type === 'container').length} groups, ${d.connectors.length} edges`;
 
+// Some servers (Amazon Linux) have fonts installed that the rasteriser's system scan does not find, so known files are loaded by path.
+const FONT_FILES = (process.env.EDGEWISE_FONT_FILES?.split(',') ?? [
+  '/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf', '/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf', '/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf',
+]).filter(f => existsSync(f));
+
 function raster(svg: { svg: string; w: number; h: number }, scale: number, px: number): { png: Buffer; w: number; h: number } {
   const k = Math.min(scale, px / Math.max(svg.w, svg.h));
-  const font = process.env.EDGEWISE_FONT ?? 'Helvetica';
+  const files = FONT_FILES.length > 0, font = process.env.EDGEWISE_FONT ?? (files ? 'DejaVu Sans' : 'Helvetica');
   const png = new Resvg(svg.svg, {
     fitTo: { mode: 'zoom', value: k },
-    font: { loadSystemFonts: true, defaultFontFamily: font, sansSerifFamily: font, monospaceFamily: process.env.EDGEWISE_MONO_FONT ?? 'Menlo' },
+    font: { loadSystemFonts: !files, fontFiles: FONT_FILES, defaultFontFamily: font, sansSerifFamily: font, monospaceFamily: process.env.EDGEWISE_MONO_FONT ?? (files ? 'DejaVu Sans Mono' : 'Menlo') },
   }).render().asPng();
   return { png, w: Math.ceil(svg.w * k), h: Math.ceil(svg.h * k) };
 }
