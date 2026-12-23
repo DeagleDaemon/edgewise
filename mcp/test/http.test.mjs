@@ -246,3 +246,41 @@ test('only an administrator can read the audit log, and reading it is itself log
   assert.equal((await get('/api/audit?email=not-an-email', admin.cookie)).status, 400);
   assert.ok((await store.auditList({ email: boss, limit: 50 })).some(x => x.action === 'audit_viewed'));
 });
+
+// ---- stored diagrams ----
+test('stored diagrams belong to one account: create, list, open, update, delete, and nobody else can reach them', async () => {
+  const from = fresh(), doc = { version: 1, grid: { size: 8, snap: true }, shapes: [{ id: 'a', secretLabel: 'quarterly numbers' }], connectors: [] };
+  const a = await login('ann@example.com', PW, from), b = await login('boss@example.com', PW, from);
+  const send = (method, path, cookie, body) => req(path, { method, headers: { cookie }, body, from });
+  assert.equal((await req('/api/diagrams', { method: 'GET', from })).status, 401);
+
+  const made = await send('POST', '/api/diagrams', a.cookie, { name: '  First  ', doc });
+  assert.equal(made.status, 201);
+  const { id } = await made.json();
+  const list = (await (await send('GET', '/api/diagrams', a.cookie)).json()).diagrams;
+  assert.deepEqual(list.map(d => d.name), ['First']);
+  assert.ok(list[0].createdAt > 1e12 && list[0].updatedAt >= list[0].createdAt && !('doc' in list[0]));
+  assert.deepEqual((await (await send('GET', `/api/diagrams/${id}`, a.cookie)).json()).doc, doc);
+
+  assert.equal((await send('PUT', `/api/diagrams/${id}`, a.cookie, { name: 'Renamed', doc: { ...doc, shapes: [] } })).status, 200);
+  const after = (await (await send('GET', '/api/diagrams', a.cookie)).json()).diagrams[0];
+  assert.equal(after.name, 'Renamed'); assert.equal(after.createdAt, list[0].createdAt);
+
+  // another account sees none of it and cannot change or delete it
+  assert.deepEqual((await (await send('GET', '/api/diagrams', b.cookie)).json()).diagrams, []);
+  for (const [m, body] of [['GET'], ['PUT', { name: 'x', doc }], ['DELETE']]) assert.equal((await send(m, `/api/diagrams/${id}`, b.cookie, body)).status, 404, m);
+  // bad input is refused
+  assert.equal((await send('POST', '/api/diagrams', a.cookie, { name: '', doc })).status, 400);
+  assert.equal((await send('POST', '/api/diagrams', a.cookie, { name: 'x'.repeat(121), doc })).status, 400);
+  assert.equal((await send('POST', '/api/diagrams', a.cookie, { name: 'x', doc: { version: 2 } })).status, 400);
+  assert.equal((await send('POST', '/api/diagrams', a.cookie, { name: 'big', doc: { ...doc, pad: 'x'.repeat(1_100_000) } })).status, 413);
+  assert.equal((await req('/api/diagrams', { body: { name: 'x', doc }, headers: { cookie: a.cookie }, origin: 'https://evil.example', from })).status, 403);
+
+  assert.equal((await send('DELETE', `/api/diagrams/${id}`, a.cookie)).status, 200);
+  assert.equal((await send('DELETE', `/api/diagrams/${id}`, a.cookie)).status, 404);
+  assert.deepEqual((await (await send('GET', '/api/diagrams', a.cookie)).json()).diagrams, []);
+
+  const rows = (await store.auditList({ email: 'ann@example.com', limit: 100 })).filter(x => x.action.startsWith('diagram_')).reverse();
+  assert.deepEqual(rows.map(x => x.action), ['diagram_created', 'diagram_opened', 'diagram_updated', 'diagram_deleted']);
+  assert.ok(!JSON.stringify(rows).includes('quarterly') && !JSON.stringify(rows).includes('Renamed') && rows.every(x => x.detail === `id ${id}`));
+});

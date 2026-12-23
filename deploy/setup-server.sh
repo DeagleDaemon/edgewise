@@ -78,7 +78,7 @@ cat > /etc/caddy/sites/edgewise.caddy.new <<EOT
 $DOMAIN {
 	encode gzip
 	request_body {
-		max_size 128KB
+		max_size 1100KB
 	}
 	reverse_proxy 127.0.0.1:8787
 }

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 export interface User { id: number; email: string; passwordHash: string; disabled: boolean; admin: boolean; createdAt: number }
 export interface AuditEvent { userId?: number | null; email?: string | null; action: string; detail?: string | null; ip?: string | null; at?: number }
 export interface AuditRow { id: number; at: number; userId: number | null; email: string | null; action: string; detail: string | null; ip: string | null }
+export interface DiagramInfo { id: number; name: string; createdAt: number; updatedAt: number }
 export interface TokenRow { id: number; name: string; createdAt: number; lastUsedAt: number | null }
 
 /** Everything the accounts need from a database. MySQL in production, memory in tests. Times are epoch milliseconds. */
@@ -26,6 +27,12 @@ export interface Store {
   /** Append-only record of who did what. Rows keep the email as it was, so they still read after an account is deleted. */
   audit(e: AuditEvent): Promise<void>;
   auditList(q: { email?: string; since?: number; limit: number }): Promise<AuditRow[]>; // newest first
+  /** A person's stored diagrams. Every call is scoped to the owner, so one account can never reach another's. `data` is the diagram file as JSON text. */
+  diagramList(userId: number): Promise<DiagramInfo[]>; // most recently updated first, without the data
+  diagramGet(userId: number, id: number): Promise<(DiagramInfo & { data: string }) | undefined>;
+  diagramCreate(userId: number, name: string, data: string): Promise<number>;
+  diagramUpdate(userId: number, id: number, name: string, data: string): Promise<boolean>;
+  diagramDelete(userId: number, id: number): Promise<boolean>;
   close(): Promise<void>;
 }
 
@@ -70,6 +77,18 @@ const MIGRATIONS: [string, string[]][] = [
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
   ]],
   ['003-admin-flag', ['ALTER TABLE users ADD COLUMN is_admin TINYINT(1) NOT NULL DEFAULT 0']],
+  ['004-diagrams', [
+    `CREATE TABLE diagrams (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      user_id INT NOT NULL,
+      name VARCHAR(120) NOT NULL,
+      data MEDIUMTEXT NOT NULL,
+      created_at BIGINT NOT NULL,
+      updated_at BIGINT NOT NULL,
+      INDEX (user_id, updated_at),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+  ]],
 ];
 
 const isLoopback = (h: string) => ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(h);
@@ -153,6 +172,20 @@ export function mysqlStore(url: string): Store {
         `SELECT id, at, user_id, email, action, detail, ip FROM audit_log ${where ? 'WHERE ' + where : ''} ORDER BY id DESC LIMIT ${Math.min(Math.max(1, Math.floor(limit)), 10000)}`, args))
         .map(r => ({ id: r.id, at: r.at, userId: r.user_id, email: r.email, action: r.action, detail: r.detail, ip: r.ip }));
     },
+    async diagramList(userId) {
+      return (await rows<RowDataPacket & { id: number; name: string; created_at: number; updated_at: number }>('SELECT id, name, created_at, updated_at FROM diagrams WHERE user_id = ? ORDER BY updated_at DESC, id DESC', [userId]))
+        .map(r => ({ id: r.id, name: r.name, createdAt: r.created_at, updatedAt: r.updated_at }));
+    },
+    async diagramGet(userId, id) {
+      const r = (await rows<RowDataPacket & { id: number; name: string; data: string; created_at: number; updated_at: number }>('SELECT id, name, data, created_at, updated_at FROM diagrams WHERE id = ? AND user_id = ?', [id, userId]))[0];
+      return r && { id: r.id, name: r.name, data: r.data, createdAt: r.created_at, updatedAt: r.updated_at };
+    },
+    async diagramCreate(userId, name, data) {
+      const now = Date.now();
+      return (await pool.execute<ResultSetHeader>('INSERT INTO diagrams (user_id, name, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?)', [userId, name, data, now, now]))[0].insertId;
+    },
+    async diagramUpdate(userId, id, name, data) { return (await pool.execute<ResultSetHeader>('UPDATE diagrams SET name = ?, data = ?, updated_at = ? WHERE id = ? AND user_id = ?', [name, data, Date.now(), id, userId]))[0].affectedRows > 0; },
+    async diagramDelete(userId, id) { return (await pool.execute<ResultSetHeader>('DELETE FROM diagrams WHERE id = ? AND user_id = ?', [id, userId]))[0].affectedRows > 0; },
     close: () => pool.end(),
   };
 }
@@ -162,6 +195,8 @@ export function memoryStore(): Store {
   const users = new Map<number, User>(), sessions = new Map<string, { userId: number; expiresAt: number }>();
   const tokens = new Map<number, { userId: number; name: string; hash: string; createdAt: number; lastUsedAt: number | null }>();
   const log: AuditRow[] = [];
+  let nextDiagram = 1;
+  const diagrams = new Map<number, DiagramInfo & { userId: number; data: string }>();
   const live = (id: number) => { const u = users.get(id); return u && !u.disabled ? u : undefined; };
   return {
     async migrate() {},
@@ -185,6 +220,11 @@ export function memoryStore(): Store {
     async tokenUser(hash) { const t = [...tokens.values()].find(x => x.hash === hash); if (!t) return undefined; t.lastUsedAt = Date.now(); return live(t.userId); },
     async audit(e) { log.push({ id: log.length + 1, at: e.at ?? Date.now(), userId: e.userId ?? null, email: e.email ?? null, action: e.action, detail: e.detail ?? null, ip: e.ip ?? null }); },
     async auditList({ email, since, limit }) { return log.filter(r => (!email || r.email === email) && (!since || r.at >= since)).reverse().slice(0, limit); },
+    async diagramList(userId) { return [...diagrams.values()].filter(d => d.userId === userId).sort((a, b) => b.updatedAt - a.updatedAt || b.id - a.id).map(({ id, name, createdAt, updatedAt }) => ({ id, name, createdAt, updatedAt })); },
+    async diagramGet(userId, id) { const d = diagrams.get(id); return d?.userId === userId ? { id, name: d.name, data: d.data, createdAt: d.createdAt, updatedAt: d.updatedAt } : undefined; },
+    async diagramCreate(userId, name, data) { const id = nextDiagram++, now = Date.now(); diagrams.set(id, { id, userId, name, data, createdAt: now, updatedAt: now }); return id; },
+    async diagramUpdate(userId, id, name, data) { const d = diagrams.get(id); if (d?.userId !== userId) return false; Object.assign(d, { name, data, updatedAt: Date.now() }); return true; },
+    async diagramDelete(userId, id) { return diagrams.get(id)?.userId === userId && diagrams.delete(id); },
     async close() {},
   };
 }
