@@ -157,7 +157,7 @@ test('with a token, a real MCP client gets the file-free tools', async () => {
   const client = new Client({ name: 'test', version: '0' });
   await client.connect(new StreamableHTTPClientTransport(new URL(base + '/mcp'), { requestInit: { headers: { authorization: `Bearer ${token}`, 'x-forwarded-for': fresh() } } }));
   const tools = (await client.listTools()).tools;
-  assert.deepEqual(tools.map(t => t.name).sort(), ['check_code', 'create_diagram', 'export_diagram', 'read_diagram', 'syntax_reference']);
+  assert.deepEqual(tools.map(t => t.name).sort(), ['check_code', 'create_diagram', 'export_diagram', 'read_diagram', 'save_diagram', 'syntax_reference']);
   for (const t of tools) assert.ok(!('path' in (t.inputSchema.properties ?? {})) && !('file' in (t.inputSchema.properties ?? {})), t.name);
   const CODE = 'A [icon: server] > B: hi\nG [color: green] {\n  C\n}\nB > C';
   const call = async (name, args) => { const r = await client.callTool({ name, arguments: args }); return { err: !!r.isError, content: r.content }; };
@@ -283,4 +283,35 @@ test('stored diagrams belong to one account: create, list, open, update, delete,
   const rows = (await store.auditList({ email: 'ann@example.com', limit: 100 })).filter(x => x.action.startsWith('diagram_')).reverse();
   assert.deepEqual(rows.map(x => x.action), ['diagram_created', 'diagram_opened', 'diagram_updated', 'diagram_deleted']);
   assert.ok(!JSON.stringify(rows).includes('quarterly') && !JSON.stringify(rows).includes('Renamed') && rows.every(x => x.detail === `id ${id}`));
+});
+
+test('save_diagram stores a diagram in the token owner\'s account, and nobody else\'s', async () => {
+  const from = fresh();
+  const mine = await login('ann@example.com', PW, from), other = await login('boss@example.com', PW, from);
+  const token = async cookie => (await (await req('/api/tokens', { body: { name: 'save test' }, headers: { cookie }, from })).json()).token;
+  const connect = async t => {
+    const c = new Client({ name: 'test', version: '0' });
+    await c.connect(new StreamableHTTPClientTransport(new URL(base + '/mcp'), { requestInit: { headers: { authorization: `Bearer ${t}`, 'x-forwarded-for': from } } }));
+    return c;
+  };
+  const c = await connect(await token(mine.cookie));
+  assert.ok((await c.listTools()).tools.some(t => t.name === 'save_diagram'));
+  const ok = await c.callTool({ name: 'save_diagram', arguments: { code: 'Web > Api > Db', name: 'From Claude' } });
+  assert.ok(!ok.isError, JSON.stringify(ok));
+  assert.equal((await c.callTool({ name: 'save_diagram', arguments: { code: 'Web >', name: 'Broken' } })).isError, true);
+  assert.equal((await c.callTool({ name: 'save_diagram', arguments: { code: 'A > B', name: '   ' } })).isError, true);
+  await c.close();
+
+  const get = (cookie, path = '/api/diagrams') => req(path, { method: 'GET', headers: { cookie }, from }).then(r => r.json());
+  const { diagrams } = await get(mine.cookie);
+  assert.deepEqual(diagrams.map(d => d.name), ['From Claude']);
+  const opened = await get(mine.cookie, `/api/diagrams/${diagrams[0].id}`);
+  assert.equal(opened.doc.version, 1);
+  assert.equal(opened.doc.shapes.length, 3);
+  assert.equal(opened.doc.source, 'Web > Api > Db');
+  assert.deepEqual((await get(other.cookie)).diagrams.filter(d => d.name === 'From Claude'), []);
+
+  const rows = (await store.auditList({ email: 'ann@example.com', limit: 50 })).filter(x => x.action === 'diagram_created');
+  assert.ok(rows.some(x => x.detail === `id ${diagrams[0].id}, from MCP`) && !JSON.stringify(rows).includes('From Claude'));
+  await req(`/api/diagrams/${diagrams[0].id}`, { method: 'DELETE', headers: { cookie: mine.cookie }, from });
 });

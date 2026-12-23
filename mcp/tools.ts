@@ -45,7 +45,10 @@ function raster(svg: { svg: string; w: number; h: number }, scale: number, px: n
   return { png, w: Math.ceil(svg.w * k), h: Math.ceil(svg.h * k) };
 }
 
-export function buildServer(mode: Mode): McpServer {
+/** Stores a finished diagram against the signed-in account. Only the public server has one: it is given the person the access token belongs to, and never a file path. */
+export type SaveDiagram = (name: string, doc: Doc) => Promise<{ id: number } | { error: string }>;
+
+export function buildServer(mode: Mode, saveDiagram?: SaveDiagram): McpServer {
   const L = LIMITS[mode];
   const server = new McpServer({ name: 'edgewise', version: '0.1.0' });
   const code = z.string().max(L.code).describe('Edgewise diagram code. Call syntax_reference if unsure.');
@@ -166,6 +169,18 @@ export function buildServer(mode: Mode): McpServer {
       const r = parseDoc(json);
       if ('error' in r) return text(`Could not open the diagram. ${r.error}`, true);
       return text(r.doc.source !== undefined ? r.doc.source : `// Described from the drawing: positions are not kept.\n${describe(r.doc)}`);
+    });
+  }
+  if (mode === 'remote' && saveDiagram) {
+    server.registerTool('save_diagram', {
+      title: 'Save a diagram to the account',
+      description: 'Turn diagram code into a diagram and store it in the signed-in Edgewise account, so it appears on the dashboard in the app to open, edit and delete. Always creates a new diagram; it never replaces one. Use create_diagram instead for a file.',
+      inputSchema: { code, name: z.string().trim().min(1).max(120).describe('The diagram name shown on the dashboard.'), theme },
+    }, async ({ code, name, theme }) => {
+      const r = build(code, theme === 'dark');
+      if ('error' in r) return text(r.error, true);
+      const saved = await saveDiagram(name, r.doc);
+      return 'error' in saved ? text(saved.error, true) : text(`Saved "${name}" to your Edgewise account (${summary(r.doc)}). Open it from the dashboard in the app.`);
     });
   }
   return server;
