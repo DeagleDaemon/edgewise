@@ -47,6 +47,7 @@ export interface Doc {
   grid: { size: number; snap: boolean };
   shapes: Shape[];
   connectors: Connector[];
+  source?: string; // the diagram code this was generated from, kept so it can be edited and generated again
 }
 
 export const newDoc = (): Doc => ({ version: 1, grid: { size: 8, snap: true }, shapes: [], connectors: [] });

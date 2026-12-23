@@ -3,7 +3,7 @@ import type { Doc } from './types';
 
 /** The saved file. Built field by field so the key order is the same every time. */
 export const serialize = (doc: Doc): string =>
-  JSON.stringify({ version: doc.version, grid: doc.grid, shapes: doc.shapes, connectors: doc.connectors }, null, 2) + '\n';
+  JSON.stringify({ version: doc.version, grid: doc.grid, shapes: doc.shapes, connectors: doc.connectors, ...(doc.source !== undefined ? { source: doc.source } : {}) }, null, 2) + '\n';
 
 /** Parse and fully validate a saved file. The message is written for the person opening it. */
 export function parseDoc(text: string): { doc: Doc } | { error: string } {
@@ -19,6 +19,8 @@ export function parseDoc(text: string): { doc: Doc } | { error: string } {
   if (bad >= 0) return { error: `Node ${bad + 1} is invalid.` };
   const badC = v.connectors.findIndex(c => !validConnector(c));
   if (badC >= 0) return { error: `Edge ${badC + 1} is invalid.` };
+
+  if (v.source !== undefined && (typeof v.source !== 'string' || v.source.length > 100_000)) return { error: 'Its diagram code is invalid.' };
 
   const doc = v as unknown as Doc;
   const ids = new Set<string>();
