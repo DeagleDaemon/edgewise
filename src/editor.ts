@@ -33,6 +33,8 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
   let marquee: Box | null = null;
   let guides: GuideLine[] = [];
   let space = false;
+  let lastDown = { t: 0, x: 0, y: 0 };
+  let editAfter: string | null = null; // a double press on a shape opens its text editor on release
   let panelKey = '\0';
 
   // ---- history (view, selection and the snap toggle are not part of it) ----
@@ -336,6 +338,10 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
     }
     if (e.button !== 0) return;
     svg.setPointerCapture(e.pointerId);
+    // Browsers drop click and dblclick here (each press re-renders the pressed element away), so detect a double press ourselves.
+    const dbl = e.timeStamp - lastDown.t < 400 && Math.hypot(e.clientX - lastDown.x, e.clientY - lastDown.y) < 5;
+    lastDown = { t: e.timeStamp, x: e.clientX, y: e.clientY };
+    editAfter = null;
     const t = e.target as Element, p = world(e);
 
     const endName = t.getAttribute('data-end') as 'from' | 'to' | null;
@@ -367,6 +373,7 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
     const g = t.closest('#diagram g[data-id]');
     if (g) {
       const id = g.getAttribute('data-id')!;
+      if (dbl && !e.shiftKey) editAfter = id;
       if (e.shiftKey) {
         const ids = expand([id]);
         if (sel.has(id)) { ids.forEach(i => sel.delete(i)); draw(); drag = null; return; }
@@ -433,6 +440,8 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
   });
 
   const end = () => {
+    const edit = drag?.kind === 'move' && !drag.moved ? editAfter : null;
+    editAfter = null;
     if (drag?.kind === 'move' && !drag.moved && !drag.shift) sel = expand([drag.clicked]); // plain click narrows to the group
     if (drag?.kind === 'connect') {
       const c = conn(drag.id), a = point(doc, c.from)!, b = point(doc, c.to)!;
@@ -442,14 +451,11 @@ export function createEditor(svg: SVGSVGElement, palette: HTMLElement, props: HT
     }
     drag = null; marquee = null; guides = [];
     draw(); commit(); // no-op gestures (click, marquee, pan) leave the state unchanged and record nothing
+    if (edit) editText(edit); // after the release, so the browser's focus change doesn't close it at once
   };
   svg.addEventListener('pointerup', end);
   svg.addEventListener('pointercancel', end);
   svg.addEventListener('pointerleave', () => { if (!drag && hover) { hover = null; drawUi(); } });
-  svg.addEventListener('dblclick', e => {
-    const g = (e.target as Element).closest('#diagram g[data-id]');
-    if (g) editText(g.getAttribute('data-id')!);
-  });
 
   svg.addEventListener('wheel', e => {
     e.preventDefault();
