@@ -1,7 +1,19 @@
-export type ShapeType = 'rect' | 'rounded' | 'ellipse' | 'diamond' | 'triangle' | 'parallelogram' | 'cylinder' | 'text';
+export type ShapeType = 'rect' | 'rounded' | 'ellipse' | 'diamond' | 'triangle' | 'parallelogram' | 'cylinder' | 'container' | 'text';
 
-export const DEFAULT_TEXT_COLOUR = '#14213d'; // the design system's ink
-export interface Style { fill: string; stroke: string; strokeWidth: number; textColor?: string }
+export const ICON_NAMES = ['server', 'box', 'db', 'user', 'card', 'lock'] as const;
+export type IconName = (typeof ICON_NAMES)[number];
+
+export const DEFAULT_TEXT_COLOR = '#14213d'; // the design system's ink
+
+/** Optional fields are omitted when unset, never null, so a JSON round trip is exact. */
+export interface Style {
+  fill: string; // a hex color, or 'none' (the default for nodes)
+  stroke: string;
+  strokeWidth: number;
+  textColor?: string;
+  dash?: string; // stroke-dasharray, digits and spaces only
+  shadow?: boolean;
+}
 
 export interface Shape {
   id: string;
@@ -9,11 +21,13 @@ export interface Shape {
   x: number; y: number; w: number; h: number;
   text: string;
   style: Style;
-  groupId?: string; // omitted, never null, when ungrouped so JSON round trips exactly
+  icon?: IconName; // an optional category chip, chosen in the node's settings
+  groupId?: string; // the selection group (Ctrl+G), not the container shape
 }
 
 export type Port = 'top' | 'right' | 'bottom' | 'left';
 export type ArrowType = 'none' | 'triangle' | 'open' | 'diamond' | 'circle';
+export const ARROW_TYPES: ArrowType[] = ['none', 'triangle', 'open', 'diamond', 'circle'];
 export interface Arrow { type: ArrowType; size: number }
 export type End = { shapeId: string; port: Port } | { x: number; y: number };
 
@@ -37,5 +51,3 @@ export interface Doc {
 export const newDoc = (): Doc => ({ version: 1, grid: { size: 8, snap: true }, shapes: [], connectors: [] });
 
 export interface View { x: number; y: number; k: number }
-
-export const ARROW_TYPES: ArrowType[] = ['none', 'triangle', 'open', 'diamond', 'circle'];

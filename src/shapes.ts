@@ -2,15 +2,15 @@ import type { Port, Shape, ShapeType } from './types';
 
 export const SHAPE_LABELS: Record<ShapeType, string> = {
   rect: 'Rectangle', rounded: 'Rounded', ellipse: 'Ellipse', diamond: 'Diamond',
-  triangle: 'Triangle', parallelogram: 'Parallelogram', cylinder: 'Cylinder', text: 'Text',
+  triangle: 'Triangle', parallelogram: 'Parallelogram', cylinder: 'Cylinder', container: 'Container', text: 'Text',
 };
 
 /** SVG path for a shape drawn in a w x h box at the origin. */
 export function shapePath(type: ShapeType, w: number, h: number): string {
-  const r = Math.min(12, w / 4, h / 4);
+  const r = Math.min(6, w / 4, h / 4); // radius-node
   switch (type) {
     case 'rect': case 'text': return `M0 0H${w}V${h}H0Z`;
-    case 'rounded': return `M${r} 0H${w - r}Q${w} 0 ${w} ${r}V${h - r}Q${w} ${h} ${w - r} ${h}H${r}Q0 ${h} 0 ${h - r}V${r}Q0 0 ${r} 0Z`;
+    case 'rounded': case 'container': return `M${r} 0H${w - r}Q${w} 0 ${w} ${r}V${h - r}Q${w} ${h} ${w - r} ${h}H${r}Q0 ${h} 0 ${h - r}V${r}Q0 0 ${r} 0Z`;
     case 'ellipse': return `M0 ${h / 2}A${w / 2} ${h / 2} 0 1 0 ${w} ${h / 2}A${w / 2} ${h / 2} 0 1 0 0 ${h / 2}Z`;
     case 'diamond': return `M${w / 2} 0L${w} ${h / 2}L${w / 2} ${h}L0 ${h / 2}Z`;
     case 'triangle': return `M${w / 2} 0L${w} ${h}L0 ${h}Z`;

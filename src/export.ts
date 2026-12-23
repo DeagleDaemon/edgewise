@@ -19,7 +19,7 @@ export function exportBox(doc: Doc): Box | null {
 
 /**
  * Standalone SVG of the diagram only (no grid, handles or guides), sized 1:1 to the content.
- * `background` is a colour for an opaque export, or null for a transparent one.
+ * `background` is a color for an opaque export, or null for a transparent one.
  */
 export function svgString(doc: Doc, background: string | null): { svg: string; w: number; h: number } | null {
   const b = exportBox(doc);

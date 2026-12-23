@@ -14,11 +14,11 @@ export function parseDoc(text: string): { doc: Doc } | { error: string } {
   if (v.version !== 1) return { error: 'It is not an Edgewise diagram.' };
   const g = v.grid;
   if (!obj(g) || !num(g.size) || g.size <= 0 || typeof g.snap !== 'boolean') return { error: 'Its grid settings are invalid.' };
-  if (!Array.isArray(v.shapes) || !Array.isArray(v.connectors)) return { error: 'It is missing its shapes or connectors.' };
+  if (!Array.isArray(v.shapes) || !Array.isArray(v.connectors)) return { error: 'It is missing its nodes or edges.' };
   const bad = v.shapes.findIndex(s => !validShape(s));
-  if (bad >= 0) return { error: `Shape ${bad + 1} is invalid.` };
+  if (bad >= 0) return { error: `Node ${bad + 1} is invalid.` };
   const badC = v.connectors.findIndex(c => !validConnector(c));
-  if (badC >= 0) return { error: `Connector ${badC + 1} is invalid.` };
+  if (badC >= 0) return { error: `Edge ${badC + 1} is invalid.` };
 
   const doc = v as unknown as Doc;
   const ids = new Set<string>();
@@ -28,7 +28,7 @@ export function parseDoc(text: string): { doc: Doc } | { error: string } {
   }
   const shapeIds = new Set(doc.shapes.map(s => s.id));
   for (const c of doc.connectors) {
-    for (const e of [c.from, c.to]) if ('shapeId' in e && !shapeIds.has(e.shapeId)) return { error: 'A connector points at a shape that is not in the file.' };
+    for (const e of [c.from, c.to]) if ('shapeId' in e && !shapeIds.has(e.shapeId)) return { error: 'An edge points at a node that is not in the file.' };
   }
   return { doc };
 }
